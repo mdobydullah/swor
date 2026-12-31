@@ -4,7 +4,7 @@
  * Records from the microphone and emits audio "chunks" for STT transcription.
  *
  * WHY stop-restart instead of timeslice/requestData:
- *   MediaRecorder with timeslice produces *fragmented* WebM — only the very
+ *   MediaRecorder with timeslice produces *fragmented* WebM: only the very
  *   first ondataavailable blob contains the EBML/WebM header. All subsequent
  *   continuation blobs lack it and are rejected by STT APIs (HTTP 400).
  *   Stopping and restarting the recorder gives each chunk a fresh, complete
@@ -27,8 +27,10 @@ interface RecorderState {
 }
 
 export interface RecordingOptions {
-  /** Called every ~100ms with the current RMS volume level clamped to 0–1. */
+  /** Called every ~100ms with the current RMS volume level, from 0 to 1. */
   onVolumeLevel?: (level: number) => void;
+  /** Aborting before the microphone is available rejects the start and releases it. */
+  signal?: AbortSignal;
 }
 
 let state: RecorderState | null = null;
@@ -43,11 +45,37 @@ function findMimeType(): string {
   return candidates.find((t) => MediaRecorder.isTypeSupported(t)) ?? "";
 }
 
+/** User-facing reason why `startRecording` failed. */
+export function describeMicError(err: unknown): string {
+  const name = err instanceof Error ? err.name : "";
+  const message = err instanceof Error ? err.message : String(err);
+  if (name === "NotAllowedError" || /permission|denied|notallowed/i.test(message)) {
+    return "Microphone access denied. On macOS open System Settings → Privacy & Security → Microphone and allow this app.";
+  }
+  if (name === "NotFoundError") return "No microphone found. Connect one and try again.";
+  if (name === "NotReadableError") {
+    return "The microphone can't be used right now. Another app may be holding it.";
+  }
+  return `Failed to start recording: ${message}`;
+}
+
+function releaseStream(stream: MediaStream): void {
+  for (const track of stream.getTracks()) track.stop();
+}
+
+/**
+ * Ask for the microphone without keeping it, for engines that open it themselves. Rejects like
+ * `startRecording` when access is denied.
+ */
+export async function requestMicAccess(): Promise<void> {
+  releaseStream(await navigator.mediaDevices.getUserMedia({ audio: true }));
+}
+
 /**
  * Start recording from the microphone.
  * `onChunkReady` is called with a complete, standalone audio blob + index
  * each time a silence gap or the 30 s rotation boundary is reached.
- * Optional `options.onVolumeLevel` is called every ~100ms with RMS level (0–1).
+ * Optional `options.onVolumeLevel` is called every ~100ms with RMS level (0 to 1).
  */
 export async function startRecording(
   onChunkReady: (blob: Blob, index: number) => void,
@@ -56,6 +84,20 @@ export async function startRecording(
   if (state !== null) await stopRecording();
 
   const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+  try {
+    options?.signal?.throwIfAborted();
+    recordStream(stream, onChunkReady, options);
+  } catch (err) {
+    releaseStream(stream);
+    throw err;
+  }
+}
+
+function recordStream(
+  stream: MediaStream,
+  onChunkReady: (blob: Blob, index: number) => void,
+  options?: RecordingOptions
+): void {
   const mimeType = findMimeType();
 
   let chunkIndex = 0;
@@ -69,7 +111,7 @@ export async function startRecording(
   let mr: MediaRecorder | null = null;
   let blobs: Blob[] = [];
 
-  // Rotation interval reference — recreated on resume
+  // Rotation interval reference, recreated on resume
   let rotationInterval: ReturnType<typeof setInterval> | null = null;
 
   /** Called when the active MediaRecorder fires onstop. */
@@ -145,7 +187,7 @@ export async function startRecording(
     for (const s of buffer) sum += s * s;
     const rms = Math.sqrt(sum / buffer.length);
 
-    // Emit normalized volume level (clamped 0–1, scaled so typical speech ≈ 0.5)
+    // Emit normalized volume level (0 to 1, scaled so typical speech ≈ 0.5)
     options?.onVolumeLevel?.(Math.min(1, rms * 8));
 
     if (rms >= SILENCE_THRESHOLD) {
@@ -153,7 +195,7 @@ export async function startRecording(
       silenceStartMs = null;
       hasActivityInSegment = true;
     } else if (hasActivityInSegment) {
-      // Post-speech silence — run the timer
+      // Post-speech silence: run the timer
       if (silenceStartMs === null) {
         silenceStartMs = Date.now();
       } else if (Date.now() - silenceStartMs >= SILENCE_DURATION_MS) {
@@ -201,11 +243,11 @@ export async function startRecording(
       onFinalStop = () => {
         clearInterval(silenceInterval);
         void audioContext.close();
-        for (const track of stream.getTracks()) track.stop();
+        releaseStream(stream);
         state = null;
         onDone();
       };
-      // When paused, mr is already inactive — call onFinalStop directly
+      // When paused, mr is already inactive: call onFinalStop directly
       // instead of waiting for onstop (which will never fire).
       if (mr !== null && mr.state !== "inactive") {
         mr.stop();
@@ -230,7 +272,7 @@ export function stopRecording(): Promise<void> {
   });
 }
 
-/** Pause recording — emits the current partial chunk and suspends audio. */
+/** Pause recording: emits the current partial chunk and suspends audio. */
 export function pauseRecording(): void {
   state?.pause();
 }

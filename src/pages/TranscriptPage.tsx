@@ -1,57 +1,41 @@
 import { useNavigate, useParams } from "@tanstack/react-router";
-import { AnimatePresence, motion } from "framer-motion";
-import { AlertCircle, Copy, Loader2, Mic, Save, Settings } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
-import { OPENAI_API_URL } from "../lib/constants";
-import { formatDuration } from "../lib/formatters";
-import { getLanguage } from "../lib/languages";
-import { cleanText } from "../services/llmService";
+import { Check, Copy, Mic, Save } from "lucide-react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { Button } from "../components/ui/Button";
+import { Callout } from "../components/ui/Callout";
+import { EmptyState } from "../components/ui/EmptyState";
+import { PageHeader } from "../components/ui/PageHeader";
+import {
+  countWords,
+  formatDateTime,
+  formatShortDuration,
+  formatWordCount,
+} from "../lib/formatters";
+import { AUTO, type SavedLanguage, getLanguage } from "../lib/languages";
+import { cn } from "../lib/utils";
+import { type IntelligenceConfig, cleanText, resolveIntelligence } from "../services/llmService";
 import { getTranscriptById, saveTranscript } from "../services/storageService";
 import { useRecordingStore } from "../stores/recordingStore";
 import { useSettingsModalStore } from "../stores/settingsModalStore";
 import { useSettingsStore } from "../stores/settingsStore";
 import { useTranscriptStore } from "../stores/transcriptStore";
 import type { TranscriptSession } from "../stores/transcriptStore";
-import { TONE_OPTIONS } from "../types/tone";
+import { TONE_OPTIONS, getToneLabel } from "../types/tone";
 import type { ToneMode } from "../types/tone";
 import type { Transcript } from "../types/transcript";
 
 async function runActionsInSequence(
   text: string,
   tone: ToneMode,
-  lang: string,
+  language: SavedLanguage,
   actions: { prompt: string }[],
-  apiKey: string,
-  model: string,
-  baseUrl: string | undefined
+  config: IntelligenceConfig
 ): Promise<string> {
   let result = text;
   for (const action of actions) {
-    result = await cleanText(result, tone, lang, apiKey, model, baseUrl, action.prompt);
+    result = await cleanText(result, tone, language, config, action.prompt);
   }
   return result;
-}
-
-function resolveIntelligenceConfig(
-  provider: string,
-  openaiKey: string,
-  groqKey: string,
-  customEndpoint: string,
-  customKey: string,
-  customModel: string,
-  intelligenceModel: string
-): { apiKey: string; model: string; baseUrl: string | undefined } {
-  if (provider === "openai") {
-    return { apiKey: openaiKey, model: intelligenceModel, baseUrl: OPENAI_API_URL };
-  }
-  if (provider === "custom") {
-    return {
-      apiKey: customKey,
-      model: customModel || intelligenceModel,
-      baseUrl: customEndpoint || undefined,
-    };
-  }
-  return { apiKey: groqKey, model: intelligenceModel, baseUrl: undefined };
 }
 
 export function TranscriptPage() {
@@ -70,29 +54,7 @@ export function TranscriptPage() {
     .map((id) => aiActions.find((a) => a.id === id))
     .filter((a): a is NonNullable<typeof a> => !!a && a.enabled);
   const cleanupEnabled = actionsToRun.length > 0;
-  const intelligenceProvider = useSettingsStore((s) => s.intelligenceProvider);
-  const intelligenceModel = useSettingsStore((s) => s.intelligenceModel);
-  const openaiApiKey = useSettingsStore((s) => s.openaiApiKey);
-  const groqApiKey = useSettingsStore((s) => s.groqApiKey);
-  const customIntelligenceEndpoint = useSettingsStore((s) => s.customIntelligenceEndpoint);
-  const customIntelligenceApiKey = useSettingsStore((s) => s.customIntelligenceApiKey);
-  const customIntelligenceModel = useSettingsStore((s) => s.customIntelligenceModel);
-  const {
-    apiKey: activeApiKey,
-    model: activeModel,
-    baseUrl: activeBaseUrl,
-  } = resolveIntelligenceConfig(
-    intelligenceProvider,
-    openaiApiKey,
-    groqApiKey,
-    customIntelligenceEndpoint,
-    customIntelligenceApiKey,
-    customIntelligenceModel,
-    intelligenceModel
-  );
-
-  const hasConfig =
-    intelligenceProvider === "custom" ? !!customIntelligenceEndpoint : !!activeApiKey;
+  const intelligence = resolveIntelligence(useSettingsStore());
 
   const [historySession, setHistorySession] = useState<TranscriptSession | null>(null);
   const [loadingHistory, setLoadingHistory] = useState(false);
@@ -101,12 +63,17 @@ export function TranscriptPage() {
   const [copied, setCopied] = useState(false);
   const [saved, setSaved] = useState(false);
   const [isReprocessing, setIsReprocessing] = useState(false);
+  // A tone was asked for while Intelligence is not set up
+  const [reprocessRefused, setReprocessRefused] = useState(false);
 
   const cleanupCalledRef = useRef(false);
+  const lookedUpIdRef = useRef<string | null>(null);
 
   // Load from history storage if not in in-memory store
   useEffect(() => {
-    if (storeSession || !id || loadingHistory || historySession) return;
+    // Look each id up once: a missing transcript would otherwise be searched for forever
+    if (storeSession || !id || lookedUpIdRef.current === id) return;
+    lookedUpIdRef.current = id;
     setLoadingHistory(true);
     getTranscriptById(id)
       .then((t) => {
@@ -116,6 +83,7 @@ export function TranscriptPage() {
             createdAt: t.createdAt,
             durationSeconds: t.durationSeconds,
             language: t.language,
+            languageName: t.languageName,
             toneMode: t.toneMode,
             rawText: t.rawText,
             cleanText: t.cleanText,
@@ -123,18 +91,24 @@ export function TranscriptPage() {
         }
       })
       .finally(() => setLoadingHistory(false));
-  }, [id, storeSession, loadingHistory, historySession]);
+  }, [id, storeSession]);
+
+  // A transcript opened from History lives here, not in the store, so update both
+  const updateSession = useCallback(
+    (sessionId: string, updates: Partial<Pick<TranscriptSession, "cleanText" | "toneMode">>) => {
+      if (updates.cleanText !== undefined) setCleanText(sessionId, updates.cleanText);
+      if (updates.toneMode !== undefined) setSessionToneMode(sessionId, updates.toneMode);
+      setHistorySession((prev) => (prev?.id === sessionId ? { ...prev, ...updates } : prev));
+    },
+    [setCleanText, setSessionToneMode]
+  );
 
   const session = storeSession ?? historySession ?? undefined;
-  const isFromHistory = !storeSession && !!historySession;
-  const alreadyCleaned =
-    isFromHistory && !!session?.cleanText && session.cleanText !== session.rawText;
 
   useEffect(() => {
     if (!session?.rawText || session.cleanText) return;
     if (!cleanupEnabled) return;
-    if (!hasConfig || cleanupCalledRef.current) return;
-    if (alreadyCleaned) return;
+    if (!intelligence.ready || cleanupCalledRef.current) return;
 
     cleanupCalledRef.current = true;
     setIsCleaningUp(true);
@@ -143,14 +117,12 @@ export function TranscriptPage() {
     runActionsInSequence(
       session.rawText,
       session.toneMode,
-      session.language,
+      { code: session.language, name: session.languageName },
       actionsToRun,
-      activeApiKey,
-      activeModel,
-      activeBaseUrl
+      intelligence.config
     )
       .then((cleaned) => {
-        setCleanText(session.id, cleaned);
+        updateSession(session.id, { cleanText: cleaned });
       })
       .catch((err: unknown) => {
         setCleanupError(err instanceof Error ? err.message : "Cleanup failed. Check your API key.");
@@ -164,20 +136,22 @@ export function TranscriptPage() {
     session?.cleanText,
     session?.toneMode,
     session?.language,
+    session?.languageName,
     cleanupEnabled,
-    hasConfig,
-    activeApiKey,
-    activeModel,
-    activeBaseUrl,
+    intelligence,
     actionsToRun,
-    setCleanText,
+    updateSession,
   ]);
 
   async function handleReprocess(newTone: ToneMode) {
-    if (!session || !cleanupEnabled || !hasConfig || isReprocessing) return;
+    if (!session || !cleanupEnabled || isReprocessing) return;
+    if (!intelligence.ready) {
+      setReprocessRefused(true);
+      return;
+    }
     if (newTone === session.toneMode) return;
 
-    setSessionToneMode(session.id, newTone);
+    updateSession(session.id, { toneMode: newTone });
     setIsReprocessing(true);
     setCleanupError(null);
 
@@ -185,13 +159,11 @@ export function TranscriptPage() {
       const cleaned = await runActionsInSequence(
         session.rawText,
         newTone,
-        session.language,
+        { code: session.language, name: session.languageName },
         actionsToRun,
-        activeApiKey,
-        activeModel,
-        activeBaseUrl
+        intelligence.config
       );
-      setCleanText(session.id, cleaned);
+      updateSession(session.id, { cleanText: cleaned });
     } catch (err: unknown) {
       setCleanupError(
         err instanceof Error ? err.message : "Re-processing failed. Check your API key."
@@ -212,14 +184,10 @@ export function TranscriptPage() {
   async function handleSave() {
     if (!session) return;
     const text = session.cleanText || session.rawText || "";
-    const wc = text
-      .trim()
-      .split(/\s+/)
-      .filter((w) => w.length > 0).length;
-
+    const { transcriptionFailure: _, ...savedFields } = session;
     const transcript: Transcript = {
-      ...session,
-      wordCount: wc,
+      ...savedFields,
+      wordCount: countWords(text),
       plan: "free",
     };
     await saveTranscript(transcript);
@@ -227,242 +195,213 @@ export function TranscriptPage() {
     setTimeout(() => setSaved(false), 2000);
   }
 
-  if (loadingHistory) {
-    return (
-      <div className="flex flex-col h-full items-center justify-center p-6">
-        <Loader2 size={20} className="animate-spin text-zinc-400" />
-      </div>
-    );
-  }
-
   if (!session) {
     return (
-      <div className="flex flex-col h-full items-center justify-center p-6">
-        <p className="text-zinc-400 text-sm">No transcript found.</p>
+      <div className={pageCls}>
+        <PageHeader title="Transcript" />
+        {loadingHistory ? (
+          <TextSkeleton label="Loading transcript" />
+        ) : (
+          <EmptyState
+            title="Transcript not found"
+            action={<Button onClick={() => void navigate({ to: "/history" })}>Open History</Button>}
+          >
+            It may have been deleted or never saved to History.
+          </EmptyState>
+        )}
       </div>
     );
   }
 
-  const isRtl = getLanguage(session.language)?.rtl ?? false;
-  const rtlDir = isRtl ? ("rtl" as const) : undefined;
-  const rtlClass = isRtl ? " text-right" : "";
+  if (session.transcriptionFailure && !session.rawText) {
+    return (
+      <div className={pageCls}>
+        <PageHeader
+          title="Transcript"
+          meta={[
+            formatDateTime(session.createdAt),
+            formatShortDuration(session.durationSeconds),
+          ].join(" · ")}
+        />
+        <EmptyState
+          title="This recording couldn't be transcribed"
+          action={
+            <Button variant="primary" onClick={() => void navigate({ to: "/" })}>
+              <Mic size={14} />
+              Record again
+            </Button>
+          }
+        >
+          <p role="alert" className="select-text text-ink-2 [overflow-wrap:anywhere]">
+            {session.transcriptionFailure}
+          </p>
+        </EmptyState>
+      </div>
+    );
+  }
 
-  const displayText = session.cleanText || session.rawText || "";
-  const wordCount = displayText
-    .trim()
-    .split(/\s+/)
-    .filter((w) => w.length > 0).length;
-
-  const chipContainer = { hidden: {}, show: { transition: { staggerChildren: 0.05 } } };
-  const chipItem = {
-    hidden: { opacity: 0, y: 8 },
-    show: { opacity: 1, y: 0, transition: { duration: 0.2 } },
-  };
+  const isBusy = isCleaningUp || isReprocessing;
+  const canReprocess = cleanupEnabled && session.rawText !== "";
+  const outputText = session.cleanText || session.rawText;
+  // Without a cleaned version the original is the output, so don't print it twice
+  const showsOriginal = session.rawText !== "" && (isBusy || outputText !== session.rawText);
 
   return (
-    <div className="flex flex-col h-full p-6 gap-4 overflow-y-auto">
-      <motion.div
-        initial={{ opacity: 0, y: 8 }}
-        animate={{ opacity: 1, y: 0 }}
-        transition={{ duration: 0.25 }}
-      >
-        <h2 className="text-[16px] font-semibold text-zinc-900 dark:text-white">Transcript</h2>
-        <p className="text-zinc-400 text-[10px] mt-0.5">
-          {new Date(session.createdAt).toLocaleString()} · {formatDuration(session.durationSeconds)}{" "}
-          · {session.toneMode}
-        </p>
-      </motion.div>
-
-      {/* Raw transcript */}
-      <motion.div
-        initial={{ opacity: 0, y: 12 }}
-        animate={{ opacity: 1, y: 0 }}
-        transition={{ duration: 0.25, delay: 0.1 }}
-        className="rounded-md border border-zinc-200 dark:border-zinc-800 p-3"
-      >
-        <p className="text-[9px] font-medium text-zinc-500 uppercase tracking-wide mb-1.5">Raw</p>
-        <p
-          dir={rtlDir}
-          className={`text-zinc-600 dark:text-zinc-400 text-[13px] leading-[1.4]${rtlClass}`}
-        >
-          {session.rawText || "No speech was captured."}
-        </p>
-      </motion.div>
-
-      {/* Tone re-process bar */}
-      {cleanupEnabled && hasConfig && session.rawText && (
-        <motion.div
-          initial={{ opacity: 0, y: 12 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.25, delay: 0.15 }}
-          className="rounded-md border border-zinc-200 dark:border-zinc-800 p-3"
-        >
-          <p className="text-[11px] text-zinc-500 mb-2">Re-process as:</p>
-          <motion.div
-            variants={chipContainer}
-            initial="hidden"
-            animate="show"
-            className="flex flex-wrap gap-1.5"
-          >
-            {TONE_OPTIONS.map(({ value, label }) => (
-              <motion.button
-                key={value}
-                variants={chipItem}
-                type="button"
-                disabled={isReprocessing || isCleaningUp}
-                onClick={() => void handleReprocess(value)}
-                className={[
-                  "px-2.5 py-1 rounded-full text-[11px] font-medium whitespace-nowrap border transition-colors duration-[120ms] select-none",
-                  "disabled:opacity-50 disabled:cursor-not-allowed",
-                  session.toneMode === value
-                    ? "bg-[#6366f1] text-white border-[#6366f1]"
-                    : "bg-transparent text-zinc-500 dark:text-zinc-400 border-zinc-200 dark:border-zinc-700 hover:text-zinc-700 dark:hover:text-zinc-300 hover:border-zinc-400 dark:hover:border-zinc-500",
-                ].join(" ")}
-              >
-                {label}
-              </motion.button>
-            ))}
-          </motion.div>
-        </motion.div>
-      )}
-
-      {/* Clean transcript */}
-      <motion.div
-        initial={{ opacity: 0, y: 12 }}
-        animate={{ opacity: isReprocessing ? 0.4 : 1, y: 0 }}
-        transition={{ duration: 0.25, delay: 0.2 }}
-        className="rounded-md border border-zinc-300 dark:border-zinc-700 p-3 flex-1 min-h-[120px] relative"
-      >
-        <p className="text-[9px] font-medium text-indigo-500 uppercase tracking-wide mb-1.5">
-          {"Clean "}
-          <span className="normal-case text-zinc-400 font-normal">&middot; {session.toneMode}</span>
-        </p>
-
-        {/* Cleanup disabled */}
-        {!cleanupEnabled && (
+    <div className={pageCls}>
+      <PageHeader
+        title="Transcript"
+        meta={[
+          formatDateTime(session.createdAt),
+          formatShortDuration(session.durationSeconds),
+          ...(session.language === AUTO
+            ? []
+            : [getLanguage({ code: session.language, name: session.languageName }).label]),
+          getToneLabel(session.toneMode),
+          formatWordCount(countWords(outputText)),
+        ].join(" · ")}
+        actions={
           <>
-            <p className="text-[10px] text-zinc-400 dark:text-zinc-500 mb-1.5">
-              Cleanup disabled — enable in Settings → Intelligence
-            </p>
-            <p className="text-zinc-900 dark:text-white text-[13px] leading-[1.4]">
-              {session.rawText || ""}
-            </p>
+            <Button onClick={() => void handleCopy()} disabled={!outputText}>
+              {copied ? <Check size={14} className="text-success-ink" /> : <Copy size={14} />}
+              {copied ? "Copied" : "Copy"}
+            </Button>
+            <Button onClick={() => void handleSave()}>
+              {saved ? <Check size={14} className="text-success-ink" /> : <Save size={14} />}
+              {saved ? "Saved" : "Save"}
+            </Button>
+            <Button variant="primary" onClick={() => void navigate({ to: "/" })}>
+              <Mic size={14} />
+              New recording
+            </Button>
           </>
-        )}
+        }
+      />
 
-        {/* No config banner */}
-        {cleanupEnabled && !hasConfig && (
-          <div className="flex items-start gap-3 rounded-lg bg-zinc-100 dark:bg-zinc-900 p-3">
-            <AlertCircle size={16} className="text-amber-500 mt-0.5 shrink-0" />
-            <div className="flex-1 min-w-0">
-              <p className="text-sm text-zinc-700 dark:text-zinc-300">
-                Configure an AI provider in Settings to enable cleanup
-              </p>
-              <button
-                type="button"
-                onClick={() => openSettings(true, "intelligence")}
-                className="mt-2 inline-flex items-center gap-1 text-sm text-indigo-500 hover:text-indigo-400 font-medium"
+      <div className="-mx-6 min-h-0 flex-1 overflow-y-auto border-t border-line px-6 pt-5 pb-6">
+        <div className="grid min-h-full content-start gap-6 lg:grid-cols-[minmax(0,1fr)_264px] lg:content-stretch lg:gap-7">
+          <div className="flex max-w-[640px] flex-col gap-4">
+            {session.transcriptionFailure && (
+              <Callout tone="warning">
+                Part of the recording is missing from the transcript: {session.transcriptionFailure}
+              </Callout>
+            )}
+            {!cleanupEnabled && !session.cleanText && (
+              <Callout
+                tone="info"
+                action={
+                  <Button size="sm" onClick={() => openSettings(true, "actions")}>
+                    Open Settings
+                  </Button>
+                }
               >
-                <Settings size={13} />
-                Go to Settings →
-              </button>
-            </div>
+                No action was selected, so this is the original text.
+              </Callout>
+            )}
+            {cleanupEnabled && !intelligence.ready && (
+              <Callout
+                tone="warning"
+                action={
+                  <Button size="sm" onClick={() => openSettings(true, "intelligence")}>
+                    Open Settings
+                  </Button>
+                }
+              >
+                {outputText === session.rawText && "This is the original text, not cleaned up. "}
+                {intelligence.reason}
+              </Callout>
+            )}
+            {cleanupEnabled && cleanupError && !isBusy && (
+              <Callout tone="danger">{cleanupError}</Callout>
+            )}
+
+            {isBusy ? (
+              <TextSkeleton
+                label={isReprocessing ? "Changing the tone…" : "Cleaning up the text…"}
+              />
+            ) : (
+              <p
+                dir="auto"
+                className={cn(
+                  "prose-text animate-enter select-text",
+                  outputText ? "text-ink" : "text-ink-3"
+                )}
+              >
+                {outputText || "No speech was captured."}
+              </p>
+            )}
           </div>
-        )}
 
-        {/* Loading spinner */}
-        <AnimatePresence>
-          {cleanupEnabled && (isCleaningUp || isReprocessing) && (
-            <motion.div
-              key="spinner"
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              exit={{ opacity: 0 }}
-              className="flex items-center gap-2 text-zinc-400 text-sm"
-            >
-              <Loader2 size={16} className="animate-spin" />
-              {isReprocessing ? "Re-processing tone…" : "Running AI cleanup…"}
-            </motion.div>
+          {(canReprocess || showsOriginal) && (
+            <aside className="flex max-w-[640px] flex-col gap-5 border-line max-lg:border-t max-lg:pt-5 lg:border-l lg:pl-6">
+              {canReprocess && (
+                <section>
+                  <h2 id="reprocess-title" className="mb-2 text-body font-medium text-ink">
+                    Re-process as
+                  </h2>
+                  <fieldset
+                    disabled={isBusy}
+                    aria-labelledby="reprocess-title"
+                    className="flex flex-wrap gap-1.5"
+                  >
+                    {TONE_OPTIONS.map(({ value, label }) => {
+                      const active = session.toneMode === value;
+                      return (
+                        <button
+                          key={value}
+                          type="button"
+                          aria-pressed={active}
+                          onClick={() => void handleReprocess(value)}
+                          className={cn(
+                            "h-control-sm rounded-control border px-2.5 text-label font-medium transition-colors disabled:opacity-45",
+                            active
+                              ? "border-accent-line bg-accent-subtle text-accent-ink"
+                              : "border-line text-ink-2 enabled:hover:border-line-strong enabled:hover:bg-hover enabled:hover:text-ink enabled:active:bg-pressed"
+                          )}
+                        >
+                          {label}
+                        </button>
+                      );
+                    })}
+                  </fieldset>
+                  {reprocessRefused && !intelligence.ready && (
+                    <p role="alert" className="mt-2 text-label text-warning-ink">
+                      Can't change the tone yet. {intelligence.reason}
+                    </p>
+                  )}
+                </section>
+              )}
+
+              {showsOriginal && (
+                <section>
+                  <h2 className="mb-1.5 text-body font-medium text-ink">Original</h2>
+                  <p
+                    dir="auto"
+                    className="select-text whitespace-pre-wrap text-[14px] leading-[1.7] text-ink-2 [overflow-wrap:anywhere]"
+                  >
+                    {session.rawText}
+                  </p>
+                </section>
+              )}
+            </aside>
           )}
-        </AnimatePresence>
-
-        {/* Cleanup error */}
-        {cleanupEnabled && cleanupError && !isCleaningUp && !isReprocessing && (
-          <p className="text-sm text-red-500">{cleanupError}</p>
-        )}
-
-        {/* Clean text output — fades in on complete */}
-        <AnimatePresence mode="wait">
-          {cleanupEnabled && !isCleaningUp && !isReprocessing && !cleanupError && hasConfig && (
-            <motion.p
-              key={session.cleanText || "raw-fallback"}
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              transition={{ duration: 0.3 }}
-              dir={rtlDir}
-              className={`text-zinc-900 dark:text-white text-[13px] leading-[1.4]${rtlClass}`}
-            >
-              {session.cleanText || session.rawText || ""}
-            </motion.p>
-          )}
-        </AnimatePresence>
-
-        {/* Fallback when no config */}
-        {cleanupEnabled && !isCleaningUp && !cleanupError && !hasConfig && session.rawText && (
-          <p className="text-zinc-500 dark:text-zinc-400 text-[13px] leading-[1.4] mt-2">
-            {session.rawText}
-          </p>
-        )}
-      </motion.div>
-
-      {/* Footer: word count */}
-      <p className="text-xs text-zinc-400 text-right">
-        {wordCount} {wordCount === 1 ? "word" : "words"}
-      </p>
-
-      {/* Action buttons — staggered */}
-      <div className="flex gap-2 flex-wrap">
-        <motion.button
-          type="button"
-          onClick={() => void handleCopy()}
-          animate={copied ? { scale: [1, 1.12, 1] } : { scale: 1 }}
-          transition={{ duration: 0.2 }}
-          initial={{ opacity: 0, y: 8 }}
-          whileInView={{ opacity: 1, y: 0 }}
-          viewport={{ once: true }}
-          style={{ originX: 0.5, originY: 0.5 }}
-          className="flex items-center gap-1.5 rounded-md border border-zinc-200 dark:border-zinc-700 px-3 py-1.5 text-[12px] font-medium text-zinc-700 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-900 transition-colors duration-[120ms]"
-        >
-          <Copy size={13} />
-          {copied ? "Copied!" : "Copy"}
-        </motion.button>
-
-        <motion.button
-          type="button"
-          onClick={() => void handleSave()}
-          initial={{ opacity: 0, y: 8 }}
-          whileInView={{ opacity: 1, y: 0 }}
-          viewport={{ once: true }}
-          transition={{ delay: 0.05 }}
-          className="flex items-center gap-1.5 rounded-md border border-zinc-200 dark:border-zinc-700 px-3 py-1.5 text-[12px] font-medium text-zinc-700 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-900 transition-colors duration-[120ms]"
-        >
-          <Save size={13} />
-          {saved ? "Saved!" : "Save"}
-        </motion.button>
-
-        <motion.button
-          type="button"
-          onClick={() => void navigate({ to: "/" })}
-          initial={{ opacity: 0, y: 8 }}
-          whileInView={{ opacity: 1, y: 0 }}
-          viewport={{ once: true }}
-          transition={{ delay: 0.1 }}
-          className="flex items-center gap-1.5 ml-auto rounded-md bg-indigo-600 hover:bg-indigo-700 px-3 py-1.5 text-[12px] font-medium text-white transition-colors duration-[120ms]"
-        >
-          <Mic size={13} />
-          New Recording
-        </motion.button>
+        </div>
       </div>
     </div>
+  );
+}
+
+const pageCls = "flex h-full flex-col gap-4 px-6 pt-2";
+
+/** Lines of text on their way, with the reason they aren't here yet. */
+function TextSkeleton({ label }: Readonly<{ label: string }>) {
+  return (
+    <output className="block">
+      <p className="mb-3 text-body text-ink-3">{label}</p>
+      <div aria-hidden="true" className="flex max-w-[640px] animate-skeleton flex-col gap-3.5">
+        {["w-full", "w-[92%]", "w-[97%]", "w-[58%]"].map((width) => (
+          <span key={width} className={cn("h-3 rounded-full bg-pressed", width)} />
+        ))}
+      </div>
+    </output>
   );
 }

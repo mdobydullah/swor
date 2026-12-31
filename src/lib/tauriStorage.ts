@@ -13,7 +13,7 @@ export function createTauriStorage(filename: string): StateStorage {
       try {
         return (await store.get<string>(key)) ?? null;
       } catch {
-        // Tauri unavailable — fall back to localStorage
+        // Tauri unavailable: fall back to localStorage
         return localStorage.getItem(key);
       }
     },

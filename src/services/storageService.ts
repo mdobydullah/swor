@@ -65,7 +65,7 @@ export async function saveTranscript(transcript: Transcript): Promise<void> {
     all.unshift(transcript);
   }
 
-  // Enforce max limit — remove oldest
+  // Enforce max limit: remove oldest
   if (all.length > MAX_TRANSCRIPTS) {
     all.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
     all.length = MAX_TRANSCRIPTS;

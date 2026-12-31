@@ -23,9 +23,10 @@ export function StoreHydration({ children }: { children: ReactNode }) {
   );
 
   if (!settingsReady || !recordingReady || !notesReady) {
+    // Settings load in a moment: hold the window's shape instead of flashing a spinner
     return (
-      <div className="flex items-center justify-center h-screen">
-        <div className="w-6 h-6 border-2 border-indigo-500 border-t-transparent rounded-full animate-spin" />
+      <div aria-busy="true" className="flex h-screen bg-canvas">
+        <div className="hidden w-[196px] border-r border-line bg-panel md:block" />
       </div>
     );
   }

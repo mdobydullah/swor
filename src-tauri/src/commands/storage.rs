@@ -1,1 +1,1 @@
-// Storage commands — placeholder for future file operations
+// Storage commands: placeholder for future file operations

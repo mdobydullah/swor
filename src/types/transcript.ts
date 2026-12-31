@@ -6,6 +6,8 @@ export interface Transcript {
   createdAt: string;
   durationSeconds: number;
   language: string;
+  /** Set for custom languages, whose name is lost once the user removes them. */
+  languageName?: string;
   toneMode: ToneMode;
   rawText: string;
   cleanText: string;

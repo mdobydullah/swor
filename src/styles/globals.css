@@ -3,47 +3,254 @@
 /* Class-based dark mode for Tailwind v4 */
 @custom-variant dark (&:where(.dark, .dark *));
 
-@theme {
-  --color-primary: #6366f1;
-  --color-primary-foreground: #fafafa;
-  --color-destructive: #ef4444;
-  --color-destructive-foreground: #fafafa;
-  --color-ring: #6366f1;
-  --radius: 0.5rem;
-}
-
-/* Light mode (default) */
+/* ─── Values ───
+   Every colour in the app is defined here, once per theme. Neutrals lean slightly towards
+   the violet of the accent, matching the floating window. */
 :root {
   color-scheme: light;
-  --bg: #ffffff;
-  --bg-sidebar: #fafafa;
-  --bg-card: #f4f4f5;
-  --bg-hover: #f4f4f5;
-  --bg-active: #e4e4e7;
-  --fg: #18181b;
-  --fg-muted: #71717a;
-  --fg-subtle: #a1a1aa;
-  --fg-secondary: #3f3f46;
-  --border: #e4e4e7;
-  --scrollbar: #d4d4d8;
-  --scrollbar-hover: #a1a1aa;
+
+  --canvas: #ffffff;
+  --panel: #f5f5f8;
+  --raised: #ffffff;
+  --field: #ffffff;
+  --hover: rgb(28 28 52 / 0.05);
+  --pressed: rgb(28 28 52 / 0.09);
+  --line: #e5e5eb;
+  --line-strong: #d0d0da;
+
+  --ink: #1b1b22;
+  --ink-2: #4e4e5a;
+  --ink-3: #666672;
+
+  --accent: #5a5de8;
+  --accent-hover: #4d50d9;
+  --accent-active: #4245c4;
+  --accent-ink: #4a4dd3;
+  --accent-subtle: #eff0fe;
+  --accent-line: #cfd0fa;
+  --ring: #5a5de8;
+
+  --danger: #cf332d;
+  --danger-hover: #b92a25;
+  --danger-active: #a3231f;
+  --danger-ink: #be2a24;
+  --danger-subtle: #fdf0ef;
+  --danger-line: #f3cbc8;
+  --warning-ink: #875300;
+  --warning-subtle: #fdf5e4;
+  --warning-line: #eed9ac;
+  --success-ink: #1d7544;
+
+  --track: #c4c4cf;
+  --scrim: rgb(20 20 32 / 0.32);
+  --selection: #d6d7fc;
+  --scrollbar: #cfcfd9;
+  --scrollbar-hover: #aeaebb;
+
+  --shadow-1: 0 1px 2px rgb(24 24 48 / 0.06);
+  --shadow-2: 0 1px 2px rgb(24 24 48 / 0.06), 0 8px 24px -6px rgb(24 24 48 / 0.16);
+  --shadow-3: 0 2px 6px rgb(24 24 48 / 0.08), 0 24px 56px -12px rgb(24 24 48 / 0.28);
 }
 
-/* Dark mode */
 .dark {
   color-scheme: dark;
-  --bg: #09090b;
-  --bg-sidebar: #09090b;
-  --bg-card: #18181b;
-  --bg-hover: #18181b;
-  --bg-active: #27272a;
-  --fg: #fafafa;
-  --fg-muted: #71717a;
-  --fg-subtle: #52525b;
-  --fg-secondary: #a1a1aa;
-  --border: #27272a;
-  --scrollbar: #3f3f46;
-  --scrollbar-hover: #52525b;
+
+  --canvas: #17171c;
+  --panel: #111115;
+  --raised: #202027;
+  --field: #1c1c22;
+  --hover: rgb(228 228 255 / 0.06);
+  --pressed: rgb(228 228 255 / 0.1);
+  --line: #2b2b34;
+  --line-strong: #3d3d49;
+
+  --ink: #f1f1f5;
+  --ink-2: #b9b9c5;
+  --ink-3: #9595a4;
+
+  --accent-ink: #a9abff;
+  --accent-subtle: #26263f;
+  --accent-line: #40417a;
+  --ring: #8d90ff;
+
+  --danger-ink: #ff8a82;
+  --danger-subtle: #321d20;
+  --danger-line: #5d2f31;
+  --warning-ink: #f2bb57;
+  --warning-subtle: #2e2619;
+  --warning-line: #57451f;
+  --success-ink: #6fd19b;
+
+  --track: #4a4a58;
+  --scrim: rgb(0 0 0 / 0.55);
+  --selection: #3c3e86;
+  --scrollbar: #3d3d49;
+  --scrollbar-hover: #565665;
+
+  --shadow-1: 0 1px 2px rgb(0 0 0 / 0.3);
+  --shadow-2: 0 1px 2px rgb(0 0 0 / 0.3), 0 10px 28px -6px rgb(0 0 0 / 0.55);
+  --shadow-3: 0 2px 6px rgb(0 0 0 / 0.3), 0 28px 64px -12px rgb(0 0 0 / 0.7);
+}
+
+/* ─── Utilities ───
+   Names the values above for Tailwind: bg-panel, text-ink-2, border-line, rounded-card… */
+@theme inline {
+  --color-canvas: var(--canvas);
+  --color-panel: var(--panel);
+  --color-raised: var(--raised);
+  --color-field: var(--field);
+  --color-hover: var(--hover);
+  --color-pressed: var(--pressed);
+  --color-line: var(--line);
+  --color-line-strong: var(--line-strong);
+  --color-ink: var(--ink);
+  --color-ink-2: var(--ink-2);
+  --color-ink-3: var(--ink-3);
+  --color-accent: var(--accent);
+  --color-accent-hover: var(--accent-hover);
+  --color-accent-active: var(--accent-active);
+  --color-accent-ink: var(--accent-ink);
+  --color-accent-subtle: var(--accent-subtle);
+  --color-accent-line: var(--accent-line);
+  --color-on-accent: #ffffff;
+  --color-ring: var(--ring);
+  --color-danger: var(--danger);
+  --color-danger-hover: var(--danger-hover);
+  --color-danger-active: var(--danger-active);
+  --color-danger-ink: var(--danger-ink);
+  --color-danger-subtle: var(--danger-subtle);
+  --color-danger-line: var(--danger-line);
+  --color-warning-ink: var(--warning-ink);
+  --color-warning-subtle: var(--warning-subtle);
+  --color-warning-line: var(--warning-line);
+  --color-success-ink: var(--success-ink);
+  --color-track: var(--track);
+  --color-scrim: var(--scrim);
+
+  --shadow-control: var(--shadow-1);
+  --shadow-overlay: var(--shadow-2);
+  --shadow-modal: var(--shadow-3);
+}
+
+@theme {
+  /* The platform's UI face, then a named Bangla face per platform so Bangla never lands on
+     a serif or bitmap fallback: macOS, Windows, Linux. */
+  --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, "Kohinoor Bangla",
+    "Nirmala UI", "Noto Sans Bengali", "Noto Sans", sans-serif;
+  --font-mono: ui-monospace, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
+
+  /* Type roles */
+  --text-caption: 11px;
+  --text-caption--line-height: 16px;
+  --text-label: 12px;
+  --text-label--line-height: 17px;
+  --text-body: 13px;
+  --text-body--line-height: 19px;
+  --text-reading: 16px;
+  --text-reading--line-height: 27px;
+  --text-title: 17px;
+  --text-title--line-height: 24px;
+  --text-timer: 22px;
+  --text-timer--line-height: 28px;
+
+  --radius-control: 7px;
+  --radius-card: 10px;
+  --radius-modal: 14px;
+
+  /* Control heights: h-control, h-control-sm */
+  --spacing-control: 30px;
+  --spacing-control-sm: 26px;
+
+  --ease-out: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --default-transition-duration: 150ms;
+  --default-transition-timing-function: cubic-bezier(0.2, 0.8, 0.2, 1);
+
+  --animate-enter: enter 160ms cubic-bezier(0.2, 0.8, 0.2, 1);
+  --animate-skeleton: skeleton 1.4s ease-in-out infinite;
+
+  @keyframes enter {
+    from {
+      opacity: 0;
+    }
+  }
+
+  @keyframes skeleton {
+    50% {
+      opacity: 0.45;
+    }
+  }
+}
+
+/* Long-form text: transcripts and notes. Bangla stacks marks above and below the line, so
+   the line height is generous and nothing is set in italics. */
+@utility prose-text {
+  font-size: var(--text-reading);
+  line-height: var(--text-reading--line-height);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+@layer base {
+  body {
+    background-color: var(--canvas);
+    color: var(--ink);
+    font-size: var(--text-body);
+    line-height: var(--text-body--line-height);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    caret-color: var(--ring);
+    accent-color: var(--accent);
+  }
+
+  /* Interface text behaves like a native window; content opts back in with select-text */
+  body {
+    -webkit-user-select: none;
+    user-select: none;
+  }
+
+  input,
+  textarea,
+  [contenteditable] {
+    -webkit-user-select: text;
+    user-select: text;
+  }
+
+  ::selection {
+    background-color: var(--selection);
+  }
+
+  ::placeholder {
+    color: var(--ink-3);
+    opacity: 1;
+  }
+
+  /* The native slider keeps a white track in dark mode on some engines */
+  input[type="range"] {
+    appearance: none;
+    height: 16px;
+    background: linear-gradient(var(--track) 0 0) center / 100% 4px no-repeat;
+    border-radius: 8px;
+  }
+
+  input[type="range"]::-webkit-slider-thumb {
+    appearance: none;
+    width: 14px;
+    height: 14px;
+    border: 0;
+    border-radius: 50%;
+    background: var(--ring);
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
+  }
+
+  /* Writing surfaces have no box to outline. Browsers report focus-visible on every
+     click in a text field. Ring them only when focus arrived from the keyboard (main.tsx). */
+  :root:not([data-keyboard]) .writing-surface:focus-visible {
+    outline: none;
+  }
 }
 
 /* Tauri window drag regions */
@@ -64,45 +271,38 @@ textarea,
   app-region: no-drag;
 }
 
-body {
-  background-color: var(--bg);
-  color: var(--fg);
-  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
-  -webkit-font-smoothing: antialiased;
-  -moz-osx-font-smoothing: grayscale;
-  /* Smooth theme transition */
-  transition: background-color 150ms ease, color 150ms ease;
-}
-
-/* Smooth transitions on layout elements */
-aside,
-header,
-nav,
-main {
-  transition: background-color 150ms ease, border-color 150ms ease;
-}
-
-/* Custom scrollbar */
+/* Scrollbars: an inset thumb that keeps clear of the edge */
 ::-webkit-scrollbar {
-  width: 6px;
+  width: 10px;
+  height: 10px;
 }
 
-::-webkit-scrollbar-track {
+::-webkit-scrollbar-track,
+::-webkit-scrollbar-corner {
   background: transparent;
 }
 
 ::-webkit-scrollbar-thumb {
   background: var(--scrollbar);
-  border-radius: 3px;
+  background-clip: padding-box;
+  border: 3px solid transparent;
+  border-radius: 5px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: var(--scrollbar-hover);
+  background-color: var(--scrollbar-hover);
 }
 
-/* Respect user's motion preference */
 @media (prefers-reduced-motion: reduce) {
-  * {
+  *,
+  ::before,
+  ::after {
     animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+
+  /* A busy indicator still has to look busy */
+  .animate-spin {
+    animation-duration: 2s !important;
   }
 }

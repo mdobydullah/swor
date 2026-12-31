@@ -1,33 +1,29 @@
-export function formatDuration(seconds: number): string {
-  const mins = Math.floor(seconds / 60);
-  const secs = seconds % 60;
-  return `${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
+export function formatMegabytes(bytes: number): string {
+  return `${Math.max(1, Math.round(bytes / 1_000_000))} MB`;
+}
+
+/** Chinese, Japanese, Thai and others don't put spaces between words. */
+const UNSPACED_SCRIPT =
+  /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}\p{Script=Tibetan}]/u;
+
+export function countWords(text: string): number {
+  if (!UNSPACED_SCRIPT.test(text)) return text.split(/\s+/).filter(Boolean).length;
+  const segments = new Intl.Segmenter(undefined, { granularity: "word" }).segment(text);
+  return [...segments].filter((segment) => segment.isWordLike).length;
 }
 
 export function formatWordCount(count: number): string {
   return `${count} word${count !== 1 ? "s" : ""}`;
 }
 
-export function estimateReadingTime(wordCount: number): string {
-  const minutes = Math.ceil(wordCount / 200);
-  return `${minutes} min read`;
-}
-
 export function formatDateTime(dateString: string): string {
   const date = new Date(dateString);
-  return (
-    date.toLocaleDateString("en-US", {
-      month: "short",
-      day: "numeric",
-      year: "numeric",
-    }) +
-    " · " +
-    date.toLocaleTimeString("en-US", {
-      hour: "numeric",
-      minute: "2-digit",
-      hour12: true,
-    })
-  );
+  const day = date.toLocaleDateString("en-US", {
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+  });
+  return `${day} · ${formatTime(dateString)}`;
 }
 
 export function formatShortDuration(seconds: number): string {
@@ -36,15 +32,20 @@ export function formatShortDuration(seconds: number): string {
   return `${mins}:${String(secs).padStart(2, "0")}`;
 }
 
-export function formatRelativeDate(dateString: string): string {
+export function formatTime(dateString: string): string {
+  return new Date(dateString).toLocaleTimeString("en-US", {
+    hour: "numeric",
+    minute: "2-digit",
+    hour12: true,
+  });
+}
+
+/** "Today", "Yesterday" or the date, by calendar day. */
+export function formatDay(dateString: string): string {
   const date = new Date(dateString);
-  const now = new Date();
-  const diffMs = now.getTime() - date.getTime();
-  const diffDays = Math.floor(diffMs / (1000 * 60 * 60 * 24));
-
-  if (diffDays === 0) return "Today";
-  if (diffDays === 1) return "Yesterday";
-  if (diffDays < 7) return `${diffDays} days ago`;
-
-  return date.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
+  const day = new Date();
+  if (date.toDateString() === day.toDateString()) return "Today";
+  day.setDate(day.getDate() - 1);
+  if (date.toDateString() === day.toDateString()) return "Yesterday";
+  return date.toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric" });
 }

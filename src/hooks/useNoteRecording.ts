@@ -1,12 +1,18 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { getWebSpeechCode } from "../lib/languages";
+import { getSpeechTag } from "../lib/languages";
 import * as audioRecorderSvc from "../services/audioRecorderService";
-import { getSTTConfig, transcribeChunk } from "../services/sttService";
+import { describeSTTProblem, getSTTConfig, transcribeChunk } from "../services/sttService";
 import type { STTConfig } from "../services/sttService";
 import { useRecordingStore } from "../stores/recordingStore";
 import { useSettingsStore } from "../stores/settingsStore";
 import { runEnabledActions } from "./useQuickRecord";
-import { type STTEngineLabel, deriveEngineLabel, getSpeechRecognitionCtor } from "./useRecording";
+import {
+  type STTEngineLabel,
+  deriveEngineLabel,
+  endRecognition,
+  getSpeechRecognitionCtor,
+} from "./useRecording";
+import { useSTTReadiness } from "./useSTTReadiness";
 
 /**
  * Lightweight recording hook for the Notes editor.
@@ -22,8 +28,7 @@ export function useNoteRecording(onText: (text: string) => void) {
   const sttEngine = useSettingsStore((s) => s.sttEngine);
   const transcriptionProvider = useSettingsStore((s) => s.transcriptionProvider);
   const customEndpoint = useSettingsStore((s) => s.customTranscriptionEndpoint);
-  const openaiKey = useSettingsStore((s) => s.openaiApiKey);
-  const groqKey = useSettingsStore((s) => s.groqApiKey);
+  const { problem: setupProblem, isChecking, models } = useSTTReadiness(language);
 
   const engineLabel: STTEngineLabel = deriveEngineLabel(
     sttEngine,
@@ -31,17 +36,14 @@ export function useNoteRecording(onText: (text: string) => void) {
     customEndpoint
   );
 
-  const apiKeyMissing =
-    sttEngine !== "device" &&
-    ((transcriptionProvider === "openai" && !openaiKey) ||
-      (transcriptionProvider === "groq" && !groqKey));
-
   // Refs
   const onTextRef = useRef(onText);
   onTextRef.current = onText;
   const recognitionRef = useRef<SpeechRecognition | null>(null);
   const shouldRecordRef = useRef(false);
   const isApiModeRef = useRef(false);
+  /** The start still waiting for the microphone, if any. */
+  const startRef = useRef<AbortController | null>(null);
   const chunkPromisesRef = useRef<Promise<void>[]>([]);
   const completedTextsRef = useRef<Map<number, string>>(new Map());
   const nextToAppendRef = useRef(0);
@@ -86,7 +88,7 @@ export function useNoteRecording(onText: (text: string) => void) {
     const recognition = new SR();
     recognition.continuous = true;
     recognition.interimResults = false;
-    recognition.lang = language === "auto" ? "" : getWebSpeechCode(language);
+    recognition.lang = getSpeechTag(language);
 
     recognition.onresult = (event: SpeechRecognitionEvent) => {
       for (let i = event.resultIndex; i < event.results.length; i++) {
@@ -99,7 +101,7 @@ export function useNoteRecording(onText: (text: string) => void) {
     recognition.onerror = (event: SpeechRecognitionErrorEvent) => {
       if (event.error === "no-speech" || event.error === "aborted") return;
       setError(`Speech recognition error: ${event.error}`);
-      setIsRecording(false);
+      stopDeviceSTT();
     };
 
     recognition.onend = () => {
@@ -107,7 +109,7 @@ export function useNoteRecording(onText: (text: string) => void) {
         try {
           recognition.start();
         } catch {
-          // Already started or stopping — ignore
+          // Already started or stopping: ignore
         }
       }
     };
@@ -118,7 +120,7 @@ export function useNoteRecording(onText: (text: string) => void) {
 
   function stopDeviceSTT() {
     shouldRecordRef.current = false;
-    recognitionRef.current?.abort();
+    if (recognitionRef.current) endRecognition(recognitionRef.current);
     recognitionRef.current = null;
     setIsRecording(false);
   }
@@ -131,6 +133,8 @@ export function useNoteRecording(onText: (text: string) => void) {
     nextToAppendRef.current = 0;
     isApiModeRef.current = true;
     setIsRecording(true);
+    const start = new AbortController();
+    startRef.current = start;
 
     try {
       await audioRecorderSvc.startRecording((blob, index) => {
@@ -153,8 +157,10 @@ export function useNoteRecording(onText: (text: string) => void) {
           }
         })();
         chunkPromisesRef.current.push(promise);
-      });
+      }, start);
     } catch (err) {
+      // Stopping already reset everything
+      if (start.signal.aborted) return;
       const msg = err instanceof Error ? err.message : String(err);
       const isDenied =
         msg.toLowerCase().includes("permission") ||
@@ -166,10 +172,14 @@ export function useNoteRecording(onText: (text: string) => void) {
           : `Failed to start recording: ${msg}`
       );
       setIsRecording(false);
+    } finally {
+      if (startRef.current === start) startRef.current = null;
     }
   }
 
   async function stopAPISTT() {
+    startRef.current?.abort();
+    startRef.current = null;
     setIsRecording(false);
     await audioRecorderSvc.stopRecording();
     await Promise.allSettled(chunkPromisesRef.current);
@@ -185,11 +195,13 @@ export function useNoteRecording(onText: (text: string) => void) {
       return;
     }
 
+    if (isChecking) return;
     setError(null);
     const settings = useSettingsStore.getState();
     const config = getSTTConfig(settings, language);
 
-    if ((config.provider === "openai" || config.provider === "groq") && !config.apiKey) return;
+    // The problem is on screen already
+    if (describeSTTProblem(config, models) !== null) return;
 
     if (config.provider === "device") {
       startDeviceSTT();
@@ -202,12 +214,13 @@ export function useNoteRecording(onText: (text: string) => void) {
 
   useEffect(() => {
     return () => {
+      startRef.current?.abort();
       shouldRecordRef.current = false;
-      recognitionRef.current?.abort();
+      if (recognitionRef.current) endRecognition(recognitionRef.current);
       recognitionRef.current = null;
       if (isApiModeRef.current) void audioRecorderSvc.stopRecording();
     };
   }, []);
 
-  return { toggleRecording, isRecording, error, sttEngine: engineLabel, apiKeyMissing };
+  return { toggleRecording, isRecording, error, sttEngine: engineLabel, setupProblem };
 }

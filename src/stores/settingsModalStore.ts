@@ -1,13 +1,13 @@
 import { create } from "zustand";
 
 type SettingsSection =
-  | "account"
   | "preferences"
   | "transcription"
   | "intelligence"
   | "actions"
   | "data"
-  | "system";
+  | "system"
+  | "about";
 
 interface SettingsModalStore {
   open: boolean;

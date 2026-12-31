@@ -1,0 +1,416 @@
+import { useTheme } from "next-themes";
+import { type ReactNode, useEffect, useState } from "react";
+import { Button } from "../../components/ui/Button";
+import { Select } from "../../components/ui/Field";
+import { Keys } from "../../components/ui/Keys";
+import { SegmentedControl } from "../../components/ui/SegmentedControl";
+import { SettingsGroup, SettingsRow, SwitchRow } from "../../components/ui/SettingsGroup";
+import { useSTTReadiness } from "../../hooks/useSTTReadiness";
+import {
+  AUTO,
+  AUTO_LABEL,
+  type SavedLanguage,
+  getLanguage,
+  getLanguageLabel,
+  getLanguageStatus,
+  hasLanguage,
+} from "../../lib/languages";
+import { cn } from "../../lib/utils";
+import { DEFAULT_SHORTCUT, keyboardEventToShortcut } from "../../services/shortcutService";
+import { useSettingsStore } from "../../stores/settingsStore";
+import { TONE_OPTIONS, type ToneMode } from "../../types/tone";
+import { LanguagesGroup } from "./LanguagesGroup";
+import { useFlash } from "./useFlash";
+
+const THEMES = [
+  { value: "light", label: "Light" },
+  { value: "dark", label: "Dark" },
+  { value: "system", label: "System" },
+] as const;
+
+export function PreferencesSection() {
+  return (
+    <>
+      <DefaultsGroup />
+      <LanguagesGroup />
+      <ShortcutGroup />
+      <FloatWidgetGroup />
+      <TextGroup />
+    </>
+  );
+}
+
+function DefaultsGroup() {
+  // next-themes holds the theme in effect; the store keeps a copy for export
+  const { theme, setTheme: setNextTheme } = useTheme();
+  const defaultToneMode = useSettingsStore((s) => s.defaultToneMode);
+  const setDefaultToneMode = useSettingsStore((s) => s.setDefaultToneMode);
+  const setTheme = useSettingsStore((s) => s.setTheme);
+
+  const [toneSaved, flashTone] = useFlash();
+
+  const currentTheme = THEMES.find((t) => t.value === theme)?.value ?? "system";
+
+  return (
+    <SettingsGroup title="General">
+      <SettingsRow label="Theme">
+        <SegmentedControl
+          label="Theme"
+          options={THEMES}
+          value={currentTheme}
+          onChange={(value) => {
+            setTheme(value);
+            setNextTheme(value);
+          }}
+        />
+      </SettingsRow>
+      <DefaultLanguageRow />
+      <SettingsRow label="Default tone" saved={toneSaved}>
+        <Select
+          aria-label="Default tone"
+          className="w-44"
+          value={defaultToneMode}
+          onChange={(e) => {
+            setDefaultToneMode(e.target.value as ToneMode);
+            flashTone();
+          }}
+        >
+          {TONE_OPTIONS.map((t) => (
+            <option key={t.value} value={t.value}>
+              {t.label}
+            </option>
+          ))}
+        </Select>
+      </SettingsRow>
+    </SettingsGroup>
+  );
+}
+
+function DefaultLanguageRow() {
+  const defaultLanguage = useSettingsStore((s) => s.defaultLanguage);
+  const setDefaultLanguage = useSettingsStore((s) => s.setDefaultLanguage);
+  const languages = useSettingsStore((s) => s.languages);
+  const setLanguages = useSettingsStore((s) => s.setLanguages);
+  const { engine, models } = useSTTReadiness(defaultLanguage);
+  const [saved, flashSaved] = useFlash();
+
+  // Removing a language never changes the default behind the user's back
+  const isMissing = defaultLanguage !== AUTO && !hasLanguage(languages, defaultLanguage);
+  const label = getLanguageLabel(defaultLanguage, languages);
+
+  function renderOption(language: SavedLanguage) {
+    const status = getLanguageStatus(language.code, engine, languages, models);
+    let note = "";
+    if (status.kind === "needs-download") note = " (needs download)";
+    if (status.kind === "unavailable") note = ` (${status.reason.toLowerCase()})`;
+    return (
+      <option key={language.code} value={language.code} disabled={status.kind === "unavailable"}>
+        {getLanguage(language).label}
+        {note}
+      </option>
+    );
+  }
+
+  return (
+    <SettingsRow
+      label="Default language"
+      saved={saved}
+      below={
+        isMissing && (
+          <div className="flex items-center justify-between gap-3">
+            <p role="alert" className="text-label text-warning-ink">
+              {label} isn&apos;t in your languages. Choose another or add it back.
+            </p>
+            <Button
+              size="sm"
+              onClick={() => setLanguages([...languages, { code: defaultLanguage }])}
+            >
+              Add {label}
+            </Button>
+          </div>
+        )
+      }
+    >
+      <Select
+        aria-label="Default language"
+        className="w-44"
+        value={defaultLanguage}
+        onChange={(e) => {
+          setDefaultLanguage(e.target.value);
+          flashSaved();
+        }}
+      >
+        {isMissing && (
+          <option value={defaultLanguage} disabled>
+            {label}
+          </option>
+        )}
+        <option value={AUTO}>{AUTO_LABEL}</option>
+        {languages.map(renderOption)}
+      </Select>
+    </SettingsRow>
+  );
+}
+
+// ─── Shortcut ───
+
+function ShortcutGroup() {
+  const dictationShortcut = useSettingsStore((s) => s.dictationShortcut);
+  const setDictationShortcut = useSettingsStore((s) => s.setDictationShortcut);
+  const [capturing, setCapturing] = useState(false);
+  const [captured, setCaptured] = useState<string | null>(null);
+  const [saved, flashSaved] = useFlash();
+
+  function startCapture() {
+    setCaptured(null);
+    setCapturing(true);
+  }
+
+  function cancelCapture() {
+    setCaptured(null);
+    setCapturing(false);
+  }
+
+  function save() {
+    if (!captured) return;
+    setDictationShortcut(captured);
+    cancelCapture();
+    flashSaved();
+  }
+
+  function reset() {
+    setDictationShortcut(DEFAULT_SHORTCUT);
+    flashSaved();
+  }
+
+  useEffect(() => {
+    if (!capturing) return;
+
+    function onKeyDown(e: KeyboardEvent) {
+      e.preventDefault();
+      e.stopPropagation();
+      const shortcut = keyboardEventToShortcut(e);
+      if (shortcut) setCaptured(shortcut);
+    }
+
+    globalThis.addEventListener("keydown", onKeyDown, true);
+    return () => globalThis.removeEventListener("keydown", onKeyDown, true);
+  }, [capturing]);
+
+  let help = "Trigger background dictation from any app";
+  if (capturing) help = captured ? "Save it or press a different one" : "Press your shortcut…";
+
+  return (
+    <SettingsGroup title="Shortcut">
+      <SettingsRow label="Dictation shortcut" help={help} saved={saved}>
+        {capturing ? (
+          <>
+            {captured && <Keys shortcut={captured} />}
+            <Button size="sm" onClick={cancelCapture}>
+              Cancel
+            </Button>
+            <Button size="sm" variant="primary" onClick={save} disabled={!captured}>
+              Save
+            </Button>
+          </>
+        ) : (
+          <>
+            <Keys shortcut={dictationShortcut} />
+            {dictationShortcut !== DEFAULT_SHORTCUT && (
+              <Button size="sm" variant="ghost" onClick={reset}>
+                Reset
+              </Button>
+            )}
+            <Button size="sm" onClick={startCapture}>
+              Change
+            </Button>
+          </>
+        )}
+      </SettingsRow>
+    </SettingsGroup>
+  );
+}
+
+// ─── Floating widget ───
+
+const swatchCls = (selected: boolean) =>
+  cn(
+    "relative size-[22px] shrink-0 rounded-full border border-line-strong ring-offset-2 ring-offset-field transition-shadow",
+    "has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-4 has-[:focus-visible]:outline-ring focus-visible:outline-offset-4",
+    selected ? "ring-2 ring-accent dark:ring-ring" : "hover:ring-2 hover:ring-line-strong"
+  );
+
+function Swatch({
+  label,
+  selected,
+  onSelect,
+  color,
+  children,
+}: Readonly<{
+  label: string;
+  selected: boolean;
+  onSelect: () => void;
+  color?: string;
+  children?: ReactNode;
+}>) {
+  return (
+    <button
+      type="button"
+      title={label}
+      aria-label={label}
+      aria-pressed={selected}
+      onClick={onSelect}
+      className={swatchCls(selected)}
+      style={{ backgroundColor: color }}
+    >
+      {children}
+    </button>
+  );
+}
+
+function CustomSwatch({
+  label,
+  selected,
+  value,
+  onChange,
+}: Readonly<{
+  label: string;
+  selected: boolean;
+  value: string;
+  onChange: (hex: string) => void;
+}>) {
+  return (
+    <label title={label} className={swatchCls(selected)}>
+      {/* A colour wheel says "pick any" better than one more dark dot */}
+      <span
+        aria-hidden="true"
+        className="absolute inset-0 rounded-full"
+        style={{
+          background: "conic-gradient(#e5484d, #f5c542, #46a758, #3e8ef7, #8e4ec6, #e5484d)",
+        }}
+      />
+      <span
+        aria-hidden="true"
+        className="absolute inset-[4px] rounded-full"
+        style={{ backgroundColor: value }}
+      />
+      <input
+        type="color"
+        aria-label={label}
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        className="absolute inset-0 size-full opacity-0"
+      />
+    </label>
+  );
+}
+
+function FloatWidgetGroup() {
+  const alwaysShow = useSettingsStore((s) => s.alwaysShowFloatWidget);
+  const setAlwaysShow = useSettingsStore((s) => s.setAlwaysShowFloatWidget);
+  const bg = useSettingsStore((s) => s.floatWidgetBg);
+  const setBg = useSettingsStore((s) => s.setFloatWidgetBg);
+  const opacity = useSettingsStore((s) => s.floatWidgetOpacity);
+  const setOpacity = useSettingsStore((s) => s.setFloatWidgetOpacity);
+  const textColor = useSettingsStore((s) => s.floatWidgetTextColor);
+  const setTextColor = useSettingsStore((s) => s.setFloatWidgetTextColor);
+
+  const isTransparent = bg === "transparent";
+  const isCustomBg = bg !== "" && !isTransparent;
+
+  return (
+    <SettingsGroup title="Floating widget">
+      <SwitchRow
+        label="Always show"
+        help="Keep the widget visible at all times"
+        checked={alwaysShow}
+        onChange={setAlwaysShow}
+      />
+      <SettingsRow
+        label="Background"
+        below={
+          !isTransparent && (
+            <div className="flex items-center gap-3 pb-1">
+              <label htmlFor="float-opacity" className="text-label text-ink-3">
+                Opacity
+              </label>
+              <input
+                id="float-opacity"
+                type="range"
+                min={0}
+                max={100}
+                value={opacity}
+                onChange={(e) => setOpacity(Number(e.target.value))}
+                className="h-4 min-w-0 flex-1 rounded-full"
+              />
+              <span className="w-9 text-right text-label tabular-nums text-ink-2">{opacity}%</span>
+            </div>
+          )
+        }
+      >
+        <Swatch
+          label="Dark (default)"
+          color="#14141a"
+          selected={bg === ""}
+          onSelect={() => setBg("")}
+        />
+        <Swatch label="Transparent" selected={isTransparent} onSelect={() => setBg("transparent")}>
+          <span
+            aria-hidden="true"
+            className="absolute inset-0 rounded-full"
+            style={{
+              backgroundImage: "repeating-conic-gradient(#b9b9c5 0% 25%, #ffffff 0% 50%)",
+              backgroundSize: "8px 8px",
+            }}
+          />
+        </Swatch>
+        <CustomSwatch
+          label="Custom background color"
+          selected={isCustomBg}
+          value={isCustomBg ? bg : "#14141a"}
+          onChange={setBg}
+        />
+      </SettingsRow>
+      <SettingsRow label="Text color">
+        <Swatch
+          label="White (default)"
+          color="#ffffff"
+          selected={textColor === ""}
+          onSelect={() => setTextColor("")}
+        />
+        <CustomSwatch
+          label="Custom text color"
+          selected={textColor !== ""}
+          value={textColor || "#ffffff"}
+          onChange={setTextColor}
+        />
+      </SettingsRow>
+    </SettingsGroup>
+  );
+}
+
+// ─── What happens to the text ───
+
+function TextGroup() {
+  const keepInClipboard = useSettingsStore((s) => s.keepInClipboard);
+  const setKeepInClipboard = useSettingsStore((s) => s.setKeepInClipboard);
+  const autoSaveHistory = useSettingsStore((s) => s.autoSaveHistory);
+  const setAutoSaveHistory = useSettingsStore((s) => s.setAutoSaveHistory);
+
+  return (
+    <SettingsGroup title="Clipboard and history">
+      <SwitchRow
+        label="Keep transcription in clipboard"
+        help="Keep dictated text in your clipboard so you can paste it manually if needed"
+        checked={keepInClipboard}
+        onChange={setKeepInClipboard}
+      />
+      <SwitchRow
+        label="Auto-save to history"
+        help="Save shortcut recordings to history automatically"
+        checked={autoSaveHistory}
+        onChange={setAutoSaveHistory}
+      />
+    </SettingsGroup>
+  );
+}

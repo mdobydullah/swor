@@ -1,26 +1,34 @@
-import { cn } from "@/lib/utils";
-import { AnimatePresence, motion } from "framer-motion";
 import {
+  ChevronLeft,
   ChevronRight,
-  FileText,
+  Folder,
+  FolderInput,
   FolderOpen,
   FolderPlus,
   GripVertical,
   Mic,
   MoreHorizontal,
-  MoveRight,
   Pencil,
   Plus,
   Square,
   Trash2,
-  X,
 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ActionSelector } from "../components/ActionSelector";
 import { LanguageSelector } from "../components/LanguageSelector";
 import { ToneSelector } from "../components/ToneSelector";
+import { Button, IconButton } from "../components/ui/Button";
+import { Callout } from "../components/ui/Callout";
+import { ConfirmDialog } from "../components/ui/Dialog";
+import { EmptyState } from "../components/ui/EmptyState";
+import { Menu, type MenuAnchor, MenuItem } from "../components/ui/Menu";
+import { selectorTriggerCls } from "../components/ui/Selector";
 import { useNoteRecording } from "../hooks/useNoteRecording";
+import { ENGINE_NAMES } from "../lib/engines";
+import { formatDateTime } from "../lib/formatters";
+import { cn } from "../lib/utils";
 import { useNotesStore } from "../stores/notesStore";
+import { useSettingsModalStore } from "../stores/settingsModalStore";
 import type { NoteFolder } from "../types/note";
 
 // ─── Helpers ───
@@ -37,22 +45,6 @@ function formatDate(iso: string): string {
     day: "numeric",
     year: d.getFullYear() !== now.getFullYear() ? "numeric" : undefined,
   });
-}
-
-function formatFullDate(iso: string): string {
-  const d = new Date(iso);
-  return (
-    d.toLocaleDateString("en-US", {
-      month: "short",
-      day: "numeric",
-      year: "numeric",
-    }) +
-    " \u00B7 " +
-    d.toLocaleTimeString("en-US", {
-      hour: "numeric",
-      minute: "2-digit",
-    })
-  );
 }
 
 // ─── Mouse-based drag-and-drop for folder tree ───
@@ -98,7 +90,7 @@ function FolderItem({
   const [isRenaming, setIsRenaming] = useState(false);
   const [renameValue, setRenameValue] = useState(folder.name);
   const renameRef = useRef<HTMLInputElement>(null);
-  const menuRef = useRef<HTMLDivElement>(null);
+  const menuButtonRef = useRef<HTMLButtonElement>(null);
   const rowRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -122,17 +114,6 @@ function FolderItem({
     }
   }, [isRenaming]);
 
-  useEffect(() => {
-    if (!showMenu) return;
-    function handleClick(e: MouseEvent) {
-      if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
-        setShowMenu(false);
-      }
-    }
-    document.addEventListener("mousedown", handleClick);
-    return () => document.removeEventListener("mousedown", handleClick);
-  }, [showMenu]);
-
   function handleRenameSubmit() {
     const trimmed = renameValue.trim();
     if (trimmed && trimmed !== folder.name) {
@@ -141,67 +122,65 @@ function FolderItem({
     setIsRenaming(false);
   }
 
+  const FolderIcon = isSelected ? FolderOpen : Folder;
+
   return (
     <div>
       <div
         ref={rowRef}
         data-folder-id={folder.id}
         className={cn(
-          "group flex items-center gap-1 px-2 py-[5px] rounded-sm cursor-pointer transition-colors text-[12px] font-medium relative select-none",
-          isSelected
-            ? "bg-[#e8e6e3] dark:bg-[#2e2e2e] text-zinc-900 dark:text-white"
-            : "text-zinc-600 dark:text-zinc-400 hover:bg-zinc-100 dark:hover:bg-zinc-800",
+          "group relative flex h-7 items-center rounded-control pr-1 text-body transition-colors",
+          isSelected ? "bg-pressed text-ink" : "text-ink-2 hover:bg-hover hover:text-ink",
           isDragging && "opacity-40",
-          dropPos === "inside" &&
-            "ring-2 ring-indigo-400 ring-inset bg-indigo-50 dark:bg-indigo-900/20",
-          dropPos === "before" && "border-t-2 border-t-indigo-400",
-          dropPos === "after" && "border-b-2 border-b-indigo-400"
+          dropPos === "inside" && "bg-accent-subtle ring-2 ring-ring ring-inset"
         )}
-        style={{ paddingLeft: `${8 + depth * 16}px` }}
-        onClick={() => onSelect(folder.id)}
+        style={{ paddingLeft: `${14 + depth * 14}px` }}
       >
+        {(dropPos === "before" || dropPos === "after") && (
+          <span
+            aria-hidden="true"
+            className={cn(
+              "pointer-events-none absolute inset-x-1 h-0.5 rounded-full bg-ring",
+              dropPos === "before" ? "-top-0.5" : "-bottom-0.5"
+            )}
+          />
+        )}
+
         <button
           type="button"
           tabIndex={-1}
-          className="shrink-0 opacity-0 group-hover:opacity-50 cursor-grab active:cursor-grabbing p-0 border-0 bg-transparent"
+          aria-hidden="true"
+          className="absolute inset-y-0 left-0 flex w-3.5 cursor-grab items-center justify-center text-ink-3 opacity-0 active:cursor-grabbing group-hover:opacity-100"
           onMouseDown={(e) => {
             if (!isRenaming && !showMenu) onGripMouseDown(e, folder.id);
           }}
         >
-          <GripVertical size={10} />
+          <GripVertical size={11} />
         </button>
 
         {children.length > 0 ? (
           <button
             type="button"
-            className="p-0 shrink-0"
-            onClick={(e) => {
-              e.stopPropagation();
-              toggleExpanded(folder.id);
-            }}
+            aria-label={expanded ? `Collapse ${folder.name}` : `Expand ${folder.name}`}
+            aria-expanded={expanded}
+            className="flex h-full w-4 shrink-0 items-center justify-center rounded-[4px] text-ink-3 hover:text-ink"
+            onClick={() => toggleExpanded(folder.id)}
           >
             <ChevronRight
-              size={12}
-              className={cn("transition-transform duration-150", expanded && "rotate-90")}
+              size={13}
+              className={cn("transition-transform", expanded && "rotate-90")}
             />
           </button>
         ) : (
-          <span className="w-3 shrink-0" />
+          <span className="w-4 shrink-0" />
         )}
-
-        <span
-          className={cn(
-            "shrink-0",
-            isSelected ? "text-indigo-500" : "text-zinc-400 dark:text-zinc-500"
-          )}
-        >
-          <FolderOpen size={14} />
-        </span>
 
         {isRenaming ? (
           <input
             ref={renameRef}
-            className="flex-1 bg-white dark:bg-zinc-800 border border-indigo-400 rounded px-1 py-0 text-[12px] outline-none"
+            aria-label="Folder name"
+            className="h-6 min-w-0 flex-1 rounded-[5px] border border-ring bg-field px-1.5 text-body text-ink outline-none"
             value={renameValue}
             onChange={(e) => setRenameValue(e.target.value)}
             onBlur={handleRenameSubmit}
@@ -209,76 +188,90 @@ function FolderItem({
               if (e.key === "Enter") handleRenameSubmit();
               if (e.key === "Escape") setIsRenaming(false);
             }}
-            onClick={(e) => e.stopPropagation()}
           />
         ) : (
-          <span className="flex-1 truncate">{folder.name}</span>
-        )}
-
-        {!isRenaming && noteCount > 0 && (
-          <span className="text-[10px] text-zinc-400 dark:text-zinc-500 tabular-nums">
-            {noteCount}
-          </span>
-        )}
-
-        <div className="relative" ref={menuRef}>
           <button
             type="button"
-            className={cn(
-              "p-0.5 rounded transition-opacity",
-              showMenu ? "opacity-100" : "opacity-0 group-hover:opacity-100"
-            )}
-            onClick={(e) => {
-              e.stopPropagation();
-              setShowMenu(!showMenu);
-            }}
+            aria-current={isSelected ? "true" : undefined}
+            title={folder.name}
+            onClick={() => onSelect(folder.id)}
+            className="flex h-full min-w-0 flex-1 items-center gap-1.5 rounded-control pl-0.5 text-left"
           >
-            <MoreHorizontal size={12} />
+            <FolderIcon
+              size={14}
+              aria-hidden="true"
+              className={cn("shrink-0", isSelected ? "text-accent-ink" : "text-ink-3")}
+            />
+            <span className="truncate font-medium">{folder.name}</span>
           </button>
+        )}
 
-          {showMenu && (
-            <div
-              className="absolute right-0 top-6 z-50 bg-white dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 rounded-lg shadow-xl py-1 min-w-[140px]"
-              onMouseDown={(e) => e.stopPropagation()}
-            >
-              <button
-                type="button"
-                className="w-full flex items-center gap-2 px-3 py-1.5 text-[12px] text-zinc-700 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-700"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  setShowMenu(false);
-                  onCreateSubfolder(folder.id);
-                }}
+        {/* The count gives way to the menu button, so names keep their width */}
+        {!isRenaming && (
+          <div className="relative flex h-6 min-w-6 shrink-0 items-center justify-center">
+            {noteCount > 0 && (
+              <span
+                className={cn(
+                  "text-label tabular-nums text-ink-3 group-focus-within:invisible group-hover:invisible",
+                  showMenu && "invisible"
+                )}
               >
-                <FolderPlus size={12} /> Add subfolder
-              </button>
-              <button
-                type="button"
-                className="w-full flex items-center gap-2 px-3 py-1.5 text-[12px] text-zinc-700 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-700"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  setRenameValue(folder.name);
-                  setIsRenaming(true);
-                  setShowMenu(false);
-                }}
-              >
-                <Pencil size={12} /> Rename
-              </button>
-              <button
-                type="button"
-                className="w-full flex items-center gap-2 px-3 py-1.5 text-[12px] text-red-500 hover:bg-red-50 dark:hover:bg-red-900/20"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  setShowMenu(false);
-                  onDelete(folder.id);
-                }}
-              >
-                <Trash2 size={12} /> Delete
-              </button>
-            </div>
-          )}
-        </div>
+                {noteCount}
+              </span>
+            )}
+            <IconButton
+              ref={menuButtonRef}
+              size="sm"
+              label={`Options for ${folder.name}`}
+              icon={<MoreHorizontal size={14} />}
+              aria-haspopup="menu"
+              aria-expanded={showMenu}
+              onClick={() => setShowMenu((v) => !v)}
+              className={cn(
+                "absolute inset-0 focus-visible:opacity-100 group-focus-within:opacity-100 group-hover:opacity-100",
+                !showMenu && "opacity-0"
+              )}
+            />
+          </div>
+        )}
       </div>
+
+      <Menu
+        open={showMenu}
+        onClose={() => setShowMenu(false)}
+        anchor={menuButtonRef.current}
+        label={`Options for ${folder.name}`}
+      >
+        <MenuItem
+          icon={<FolderPlus size={14} />}
+          onSelect={() => {
+            setShowMenu(false);
+            onCreateSubfolder(folder.id);
+          }}
+        >
+          Add subfolder
+        </MenuItem>
+        <MenuItem
+          icon={<Pencil size={14} />}
+          onSelect={() => {
+            setRenameValue(folder.name);
+            setIsRenaming(true);
+            setShowMenu(false);
+          }}
+        >
+          Rename
+        </MenuItem>
+        <MenuItem
+          danger
+          icon={<Trash2 size={14} />}
+          onSelect={() => {
+            setShowMenu(false);
+            onDelete(folder.id);
+          }}
+        >
+          Delete
+        </MenuItem>
+      </Menu>
 
       {expanded && children.length > 0 && (
         <div>
@@ -320,12 +313,12 @@ function NewFolderInput({ onSubmit, onCancel }: NewFolderInputProps) {
   }, []);
 
   return (
-    <div className="flex items-center gap-1 px-2 py-1">
-      <FolderOpen size={14} className="text-indigo-500 shrink-0" />
+    <div className="flex h-7 items-center gap-1.5 pr-1 pl-[34px]">
       <input
         ref={ref}
-        className="flex-1 bg-white dark:bg-zinc-800 border border-indigo-400 rounded px-1.5 py-0.5 text-[12px] outline-none"
-        placeholder="Folder name..."
+        aria-label="New folder name"
+        className="h-6 min-w-0 flex-1 rounded-[5px] border border-ring bg-field px-1.5 text-body text-ink outline-none"
+        placeholder="Folder name"
         value={value}
         onChange={(e) => setValue(e.target.value)}
         onBlur={() => {
@@ -350,6 +343,7 @@ interface NoteEditorProps {
 function NoteEditor({ noteId }: NoteEditorProps) {
   const note = useNotesStore((s) => s.notes.find((n) => n.id === noteId));
   const updateNote = useNotesStore((s) => s.updateNote);
+  const openSettings = useSettingsModalStore((s) => s.setOpen);
   const [title, setTitle] = useState(note?.title ?? "");
   const [content, setContent] = useState(note?.content ?? "");
   const debounceRef = useRef<ReturnType<typeof setTimeout>>(undefined);
@@ -383,37 +377,36 @@ function NoteEditor({ noteId }: NoteEditorProps) {
     [debouncedSave]
   );
 
-  const { toggleRecording, isRecording, error, sttEngine, apiKeyMissing } =
+  const { toggleRecording, isRecording, error, sttEngine, setupProblem } =
     useNoteRecording(handleVoiceText);
 
   if (!note) return null;
 
   return (
-    <div className="flex flex-col h-full">
-      <div className="px-6 pt-6 pb-2">
-        <div className="flex items-center gap-2">
-          <input
-            className="flex-1 text-[20px] font-semibold text-zinc-900 dark:text-white bg-transparent outline-none placeholder:text-zinc-300 dark:placeholder:text-zinc-600"
-            placeholder="Untitled Note"
-            value={title}
-            onChange={(e) => {
-              setTitle(e.target.value);
-              debouncedSave({ title: e.target.value });
-            }}
-          />
-          <span className="text-[10px] font-medium text-indigo-500 bg-indigo-500/10 px-1.5 py-0.5 rounded shrink-0 uppercase">
-            {sttEngine} STT
-          </span>
-        </div>
-        <p className="text-[12px] text-zinc-400 dark:text-zinc-500 mt-1">
-          {formatFullDate(note.updatedAt)}
+    <div className="flex h-full flex-col">
+      <div className="px-7 pt-2 pb-3">
+        <input
+          aria-label="Note title"
+          dir="auto"
+          className="writing-surface -mx-1 w-full rounded-[5px] bg-transparent px-1 text-[20px] font-semibold leading-8 tracking-[-0.01em] text-ink"
+          placeholder="Untitled Note"
+          value={title}
+          onChange={(e) => {
+            setTitle(e.target.value);
+            debouncedSave({ title: e.target.value });
+          }}
+        />
+        <p className="text-label tabular-nums text-ink-3">
+          Edited {formatDateTime(note.updatedAt)}
         </p>
       </div>
 
-      <div className="flex-1 px-6 pb-4 overflow-y-auto">
+      <div className="min-h-0 flex-1 px-7 pb-3">
         <textarea
-          className="w-full h-full min-h-[200px] text-[14px] text-zinc-700 dark:text-zinc-300 bg-transparent outline-none resize-none placeholder:text-zinc-300 dark:placeholder:text-zinc-600 leading-relaxed"
-          placeholder="Start writing..."
+          aria-label="Note text"
+          dir="auto"
+          className="writing-surface prose-text -mx-1 size-full max-w-[680px] resize-none rounded-[5px] bg-transparent px-1 text-ink"
+          placeholder="Write or press the microphone and speak"
           value={content}
           onChange={(e) => {
             setContent(e.target.value);
@@ -422,195 +415,150 @@ function NoteEditor({ noteId }: NoteEditorProps) {
         />
       </div>
 
-      {error && (
-        <div className="px-6 pb-2">
-          <p className="text-[11px] text-red-500 truncate">{error}</p>
-        </div>
-      )}
-      {apiKeyMissing && (
-        <div className="px-6 pb-2">
-          <p className="text-[11px] text-amber-500">API key missing — check Settings</p>
+      {(error || setupProblem) && (
+        <div className="px-5 pb-3">
+          {error ? (
+            <Callout tone="danger">{error}</Callout>
+          ) : (
+            <Callout
+              tone="warning"
+              action={
+                <Button size="sm" onClick={() => openSettings(true, setupProblem?.section)}>
+                  Open Settings
+                </Button>
+              }
+            >
+              {setupProblem?.message}
+            </Callout>
+          )}
         </div>
       )}
 
-      <div className="px-6 py-3 border-t border-zinc-200 dark:border-zinc-800 flex items-center gap-2">
-        <LanguageSelector />
-        <ToneSelector />
-        <ActionSelector />
-        <div className="flex-1" />
-        <motion.button
+      <div className="flex h-[52px] shrink-0 items-center gap-1 border-t border-line bg-panel pr-4 pl-3">
+        <button
           type="button"
-          whileTap={{ scale: 0.92 }}
-          className={cn(
-            "w-9 h-9 rounded-full flex items-center justify-center shadow-lg transition-colors",
-            isRecording
-              ? "bg-red-500 text-white shadow-red-500/30"
-              : "bg-indigo-500 text-white shadow-indigo-500/30 hover:bg-indigo-600"
-          )}
-          onClick={toggleRecording}
-          title={isRecording ? "Stop recording" : "Record voice"}
+          title="Engine"
+          aria-label={`Engine: ${ENGINE_NAMES[sttEngine]}. Change in Settings`}
+          onClick={() => openSettings(true, "transcription")}
+          className={cn(selectorTriggerCls.compact, "max-lg:hidden")}
         >
-          {isRecording ? <Square size={14} /> : <Mic size={16} />}
-        </motion.button>
+          {ENGINE_NAMES[sttEngine]}
+        </button>
+        <LanguageSelector variant="compact" />
+        <ToneSelector variant="compact" />
+        <ActionSelector variant="compact" />
+        <div className="flex-1" />
+        {isRecording && (
+          <output className="mr-1.5 flex items-center gap-1.5 text-label font-medium text-ink">
+            <span className="size-2 rounded-full bg-danger dark:bg-danger-ink" aria-hidden="true" />
+            <span className="max-lg:sr-only">Recording</span>
+          </output>
+        )}
+        <button
+          type="button"
+          aria-label={isRecording ? "Stop recording" : "Record voice"}
+          title={isRecording ? "Stop recording" : "Record voice"}
+          onClick={toggleRecording}
+          className={cn(
+            "flex size-9 shrink-0 items-center justify-center rounded-full text-on-accent shadow-control transition-colors",
+            isRecording
+              ? "bg-danger hover:bg-danger-hover active:bg-danger-active"
+              : "bg-accent hover:bg-accent-hover active:bg-accent-active"
+          )}
+        >
+          {isRecording ? <Square size={13} fill="currentColor" /> : <Mic size={16} />}
+        </button>
       </div>
     </div>
   );
 }
 
-// ─── Note context menu ───
+// ─── Note menu ───
 
-interface NoteContextMenuProps {
-  readonly noteId: string;
-  readonly noteTitle: string;
-  readonly position: { x: number; y: number };
+interface NoteMenuTarget {
+  noteId: string;
+  noteTitle: string;
+  anchor: MenuAnchor;
+}
+
+interface NoteMenuProps {
+  readonly target: NoteMenuTarget;
+  readonly open: boolean;
   readonly folders: NoteFolder[];
-  readonly currentFolderId: string;
+  readonly currentFolderId: string | null;
   readonly onMove: (noteId: string, folderId: string) => void;
   readonly onDelete: (noteId: string, title: string) => void;
   readonly onClose: () => void;
 }
 
-function NoteContextMenu({
-  noteId,
-  noteTitle,
-  position,
+function NoteMenu({
+  target,
+  open,
   folders,
   currentFolderId,
   onMove,
   onDelete,
   onClose,
-}: NoteContextMenuProps) {
-  const [showMoveSubmenu, setShowMoveSubmenu] = useState(false);
-  const menuRef = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    function handleClick(e: MouseEvent) {
-      if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
-        onClose();
-      }
-    }
-    document.addEventListener("mousedown", handleClick);
-    return () => document.removeEventListener("mousedown", handleClick);
-  }, [onClose]);
-
+}: NoteMenuProps) {
+  const [isMoving, setIsMoving] = useState(false);
   const otherFolders = folders.filter((f) => f.id !== currentFolderId);
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: every opening starts at the first level
+  useEffect(() => {
+    if (open) setIsMoving(false);
+  }, [open, target]);
+
   return (
-    <motion.div
-      ref={menuRef}
-      initial={{ opacity: 0, scale: 0.95 }}
-      animate={{ opacity: 1, scale: 1 }}
-      exit={{ opacity: 0, scale: 0.95 }}
-      transition={{ duration: 0.1 }}
-      className="fixed z-[100] bg-white dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 rounded-lg shadow-xl py-1 min-w-[160px]"
-      style={{ left: position.x, top: position.y }}
+    <Menu
+      open={open}
+      onClose={onClose}
+      anchor={target.anchor}
+      label={`Options for ${target.noteTitle}`}
     >
-      <div className="relative">
-        <button
-          type="button"
-          className="w-full flex items-center justify-between gap-2 px-3 py-1.5 text-[12px] text-zinc-700 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-700"
-          onMouseEnter={() => setShowMoveSubmenu(true)}
-          onMouseLeave={() => setShowMoveSubmenu(false)}
-        >
-          <span className="flex items-center gap-2">
-            <MoveRight size={12} /> Move to folder
-          </span>
-          <ChevronRight size={10} />
-        </button>
-
-        <AnimatePresence>
-          {showMoveSubmenu && (
-            <motion.div
-              initial={{ opacity: 0, x: -4 }}
-              animate={{ opacity: 1, x: 0 }}
-              exit={{ opacity: 0, x: -4 }}
-              transition={{ duration: 0.1 }}
-              className="absolute left-full top-0 ml-1 bg-white dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 rounded-lg shadow-xl py-1 min-w-[140px] max-h-[200px] overflow-y-auto"
-              onMouseEnter={() => setShowMoveSubmenu(true)}
-              onMouseLeave={() => setShowMoveSubmenu(false)}
+      {isMoving ? (
+        <>
+          <MenuItem icon={<ChevronLeft size={14} />} onSelect={() => setIsMoving(false)}>
+            Back
+          </MenuItem>
+          <div className="my-1 border-t border-line" />
+          {otherFolders.map((f) => (
+            <MenuItem
+              key={f.id}
+              icon={<Folder size={14} />}
+              onSelect={() => {
+                onMove(target.noteId, f.id);
+                onClose();
+              }}
             >
-              {otherFolders.length === 0 ? (
-                <p className="px-3 py-1.5 text-[11px] text-zinc-400">No other folders</p>
-              ) : (
-                otherFolders.map((f) => (
-                  <button
-                    key={f.id}
-                    type="button"
-                    className="w-full flex items-center gap-2 px-3 py-1.5 text-[12px] text-zinc-700 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-700"
-                    onClick={() => {
-                      onMove(noteId, f.id);
-                      onClose();
-                    }}
-                  >
-                    <FolderOpen size={12} className="text-zinc-400 shrink-0" />
-                    <span className="truncate">{f.name}</span>
-                  </button>
-                ))
-              )}
-            </motion.div>
+              {f.name}
+            </MenuItem>
+          ))}
+          {otherFolders.length === 0 && (
+            <p className="px-2 py-1.5 text-label text-ink-3">No other folders</p>
           )}
-        </AnimatePresence>
-      </div>
-
-      <button
-        type="button"
-        className="w-full flex items-center gap-2 px-3 py-1.5 text-[12px] text-red-500 hover:bg-red-50 dark:hover:bg-red-900/20"
-        onClick={() => {
-          onDelete(noteId, noteTitle);
-          onClose();
-        }}
-      >
-        <Trash2 size={12} /> Delete
-      </button>
-    </motion.div>
-  );
-}
-
-// ─── Empty states ───
-
-function EmptyFolderState({ onCreateNote }: { readonly onCreateNote: () => void }) {
-  return (
-    <div className="flex-1 flex flex-col items-center justify-center text-center px-8">
-      <div className="w-16 h-16 rounded-2xl bg-zinc-100 dark:bg-zinc-800 flex items-center justify-center mb-4">
-        <FileText size={28} className="text-zinc-300 dark:text-zinc-600" />
-      </div>
-      <h3 className="text-[14px] font-medium text-zinc-500 dark:text-zinc-400 mb-1">
-        No notes here yet
-      </h3>
-      <p className="text-[12px] text-zinc-400 dark:text-zinc-500 mb-4">
-        Create your first note to start writing
-      </p>
-      <button
-        type="button"
-        onClick={onCreateNote}
-        className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-indigo-500 text-white text-[12px] font-medium hover:bg-indigo-600 transition-colors"
-      >
-        <Plus size={14} /> Create note
-      </button>
-    </div>
-  );
-}
-
-function NoFolderSelectedState({ onCreateFolder }: { readonly onCreateFolder: () => void }) {
-  return (
-    <div className="flex-1 flex flex-col items-center justify-center text-center px-8">
-      <div className="w-16 h-16 rounded-2xl bg-zinc-100 dark:bg-zinc-800 flex items-center justify-center mb-4">
-        <FolderOpen size={28} className="text-zinc-300 dark:text-zinc-600" />
-      </div>
-      <h3 className="text-[14px] font-medium text-zinc-500 dark:text-zinc-400 mb-1">
-        Select a folder
-      </h3>
-      <p className="text-[12px] text-zinc-400 dark:text-zinc-500 mb-4">
-        Choose a folder from the sidebar or create one
-      </p>
-      <button
-        type="button"
-        onClick={onCreateFolder}
-        className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-indigo-500 text-white text-[12px] font-medium hover:bg-indigo-600 transition-colors"
-      >
-        <FolderPlus size={14} /> Create folder
-      </button>
-    </div>
+        </>
+      ) : (
+        <>
+          <MenuItem
+            icon={<FolderInput size={14} />}
+            detail={<ChevronRight size={13} />}
+            onSelect={() => setIsMoving(true)}
+          >
+            Move to folder
+          </MenuItem>
+          <MenuItem
+            danger
+            icon={<Trash2 size={14} />}
+            onSelect={() => {
+              onClose();
+              onDelete(target.noteId, target.noteTitle);
+            }}
+          >
+            Delete
+          </MenuItem>
+        </>
+      )}
+    </Menu>
   );
 }
 
@@ -643,11 +591,14 @@ export function NotesPage() {
     id: string;
     name: string;
   } | null>(null);
-  const [noteContextMenu, setNoteContextMenu] = useState<{
-    noteId: string;
-    noteTitle: string;
-    position: { x: number; y: number };
-  } | null>(null);
+  // The target outlives the menu so its closing animation keeps its content
+  const [noteMenu, setNoteMenu] = useState<NoteMenuTarget | null>(null);
+  const [noteMenuOpen, setNoteMenuOpen] = useState(false);
+
+  function openNoteMenu(target: NoteMenuTarget) {
+    setNoteMenu(target);
+    setNoteMenuOpen(true);
+  }
 
   // ─── Mouse-based drag-and-drop ───
   const [dragInfo, setDragInfo] = useState<DragInfo | null>(null);
@@ -800,45 +751,72 @@ export function NotesPage() {
     await createNote(selectedFolderId);
   }
 
+  let detail = (
+    <EmptyState
+      title="Notes live in folders"
+      action={
+        <Button variant="primary" onClick={() => setCreatingFolder({ parentId: null })}>
+          <FolderPlus size={14} />
+          Create folder
+        </Button>
+      }
+    >
+      {folders.length > 0
+        ? "Choose a folder to see its notes or create a new one."
+        : "Create one, then write or dictate your first note."}
+    </EmptyState>
+  );
+  if (selectedNote) {
+    detail = <NoteEditor noteId={selectedNote.id} />;
+  } else if (selectedFolderId) {
+    detail = (
+      <EmptyState
+        title={notes.length > 0 ? "No note selected" : "This folder is empty"}
+        action={
+          <Button variant="primary" onClick={handleCreateNote}>
+            <Plus size={14} />
+            Create note
+          </Button>
+        }
+      >
+        {notes.length > 0
+          ? "Choose a note from the list or start a new one."
+          : "Write or dictate a note and it is saved as you go."}
+      </EmptyState>
+    );
+  }
+
   return (
-    <div className="flex h-full">
+    <div className="flex h-full border-t border-line">
       {/* ─── Left panel: Folders + Notes list ─── */}
-      <div className="w-[220px] border-r border-zinc-200 dark:border-zinc-800 flex flex-col shrink-0 bg-white dark:bg-zinc-950">
-        {/* Folders section */}
-        <div className="px-3 pt-4 pb-2">
-          <div className="flex items-center justify-between mb-2">
-            <span className="text-[10px] font-semibold text-zinc-400 dark:text-zinc-500 uppercase tracking-wider">
-              Folders
-            </span>
-            <div className="flex items-center gap-0.5">
-              {folders.length > 0 && (
-                <button
-                  type="button"
-                  onClick={() => setAllFoldersExpanded(collapsedFolderIds.length > 0)}
-                  className="p-0.5 rounded text-zinc-400 hover:text-zinc-600 dark:hover:text-zinc-300 transition-colors"
-                  title={collapsedFolderIds.length > 0 ? "Expand all" : "Collapse all"}
-                >
+      <div className="flex w-[228px] shrink-0 flex-col border-r border-line">
+        <div className="flex max-h-[50%] shrink-0 flex-col pt-2 pb-2">
+          <PanelHeading title="Folders">
+            {folders.length > 0 && (
+              <IconButton
+                size="sm"
+                label={collapsedFolderIds.length > 0 ? "Expand all" : "Collapse all"}
+                icon={
                   <ChevronRight
                     size={14}
                     className={cn(
-                      "transition-transform duration-150",
+                      "transition-transform",
                       collapsedFolderIds.length === 0 && "rotate-90"
                     )}
                   />
-                </button>
-              )}
-              <button
-                type="button"
-                onClick={() => setCreatingFolder({ parentId: null })}
-                className="p-0.5 rounded text-zinc-400 hover:text-zinc-600 dark:hover:text-zinc-300 transition-colors"
-                title="New folder"
-              >
-                <Plus size={14} />
-              </button>
-            </div>
-          </div>
+                }
+                onClick={() => setAllFoldersExpanded(collapsedFolderIds.length > 0)}
+              />
+            )}
+            <IconButton
+              size="sm"
+              label="New folder"
+              icon={<Plus size={15} />}
+              onClick={() => setCreatingFolder({ parentId: null })}
+            />
+          </PanelHeading>
 
-          <div className="flex flex-col gap-0.5">
+          <div className="flex min-h-0 flex-col gap-px overflow-y-auto px-2 py-0.5">
             {rootFolders.map((folder) => (
               <FolderItem
                 key={folder.id}
@@ -870,194 +848,112 @@ export function NotesPage() {
 
         {/* Notes list for selected folder */}
         {selectedFolderId && (
-          <div className="flex-1 flex flex-col overflow-hidden border-t border-zinc-200 dark:border-zinc-800 mt-2">
-            <div className="flex items-center justify-between px-3 pt-3 pb-2">
-              <span className="text-[10px] font-semibold text-zinc-400 dark:text-zinc-500 uppercase tracking-wider">
-                Notes
-              </span>
-              <button
-                type="button"
+          <div className="flex min-h-0 flex-1 flex-col border-t border-line pt-2">
+            <PanelHeading title="Notes">
+              <IconButton
+                size="sm"
+                label="New note"
+                icon={<Plus size={15} />}
                 onClick={handleCreateNote}
-                className="p-0.5 rounded text-zinc-400 hover:text-zinc-600 dark:hover:text-zinc-300 transition-colors"
-                title="New note"
-              >
-                <Plus size={14} />
-              </button>
-            </div>
+              />
+            </PanelHeading>
 
-            <div className="flex-1 overflow-y-auto px-1">
+            <ul className="min-h-0 flex-1 overflow-y-auto px-2 py-0.5 pb-2">
               {notes.length === 0 && (
-                <div className="px-3 py-6 text-center">
-                  <p className="text-[11px] text-zinc-400 dark:text-zinc-500 mb-2">
-                    No notes in this folder
-                  </p>
-                  <button
-                    type="button"
-                    onClick={handleCreateNote}
-                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-indigo-500 text-white text-[11px] font-medium hover:bg-indigo-600 transition-colors"
-                  >
-                    <Plus size={12} /> Create note
-                  </button>
-                </div>
+                <li className="px-2 py-1 text-label text-ink-3">No notes in this folder</li>
               )}
-
-              {notes.map((note) => (
-                <button
-                  key={note.id}
-                  type="button"
-                  onClick={() => selectNote(note.id)}
-                  onContextMenu={(e) => {
-                    e.preventDefault();
-                    setNoteContextMenu({
-                      noteId: note.id,
-                      noteTitle: note.title || "Untitled Note",
-                      position: { x: e.clientX, y: e.clientY },
-                    });
-                  }}
-                  className={cn(
-                    "w-full text-left px-3 py-2 rounded-md mb-0.5 transition-colors group",
-                    selectedNoteId === note.id
-                      ? "bg-indigo-500/10 border-l-2 border-indigo-500"
-                      : "hover:bg-zinc-100 dark:hover:bg-zinc-800 border-l-2 border-transparent"
-                  )}
-                >
-                  <div className="flex items-center justify-between">
-                    <span
+              {notes.map((note) => {
+                const noteTitle = note.title || "Untitled Note";
+                const isSelected = selectedNoteId === note.id;
+                return (
+                  <li
+                    key={note.id}
+                    className="group relative"
+                    onContextMenu={(e) => {
+                      e.preventDefault();
+                      openNoteMenu({
+                        noteId: note.id,
+                        noteTitle,
+                        anchor: { x: e.clientX, y: e.clientY },
+                      });
+                    }}
+                  >
+                    <button
+                      type="button"
+                      aria-current={isSelected ? "true" : undefined}
+                      onClick={() => selectNote(note.id)}
                       className={cn(
-                        "text-[12px] font-medium truncate",
-                        selectedNoteId === note.id
-                          ? "text-indigo-600 dark:text-indigo-400"
-                          : "text-zinc-700 dark:text-zinc-300"
+                        "mb-px block w-full rounded-control px-2.5 py-1.5 text-left transition-colors focus-visible:-outline-offset-2",
+                        isSelected ? "bg-pressed" : "hover:bg-hover"
                       )}
                     >
-                      {note.title || "Untitled Note"}
-                    </span>
-                    <div className="flex items-center gap-1">
-                      <span className="text-[10px] text-zinc-400 dark:text-zinc-500">
-                        {formatDate(note.updatedAt)}
+                      <span className="block truncate pr-5 text-body font-medium text-ink">
+                        {noteTitle}
                       </span>
-                      <button
-                        type="button"
-                        className="p-0.5 rounded opacity-0 group-hover:opacity-100 text-zinc-400 hover:text-zinc-600 dark:hover:text-zinc-300 transition-all"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          const rect = e.currentTarget.getBoundingClientRect();
-                          setNoteContextMenu({
-                            noteId: note.id,
-                            noteTitle: note.title || "Untitled Note",
-                            position: { x: rect.right, y: rect.top },
-                          });
-                        }}
-                      >
-                        <MoreHorizontal size={11} />
-                      </button>
-                    </div>
-                  </div>
-                  {note.content && (
-                    <p className="text-[11px] text-zinc-400 dark:text-zinc-500 truncate mt-0.5">
-                      {note.content.slice(0, 60)}
-                    </p>
-                  )}
-                </button>
-              ))}
-            </div>
+                      <span className="flex gap-1.5 text-label text-ink-3">
+                        <span className="shrink-0 whitespace-nowrap tabular-nums text-ink-2">
+                          {formatDate(note.updatedAt)}
+                        </span>
+                        <span className="truncate">{note.content.slice(0, 60) || "Empty"}</span>
+                      </span>
+                    </button>
+                    <IconButton
+                      size="sm"
+                      label={`Options for ${noteTitle}`}
+                      icon={<MoreHorizontal size={14} />}
+                      aria-haspopup="menu"
+                      onClick={(e) =>
+                        openNoteMenu({ noteId: note.id, noteTitle, anchor: e.currentTarget })
+                      }
+                      className="absolute top-0.5 right-0.5 opacity-0 focus-visible:opacity-100 group-hover:opacity-100"
+                    />
+                  </li>
+                );
+              })}
+            </ul>
           </div>
         )}
       </div>
 
       {/* ─── Right panel: Note editor ─── */}
-      <div className="flex-1 flex flex-col relative overflow-hidden">
-        {selectedNote ? (
-          <NoteEditor noteId={selectedNote.id} />
-        ) : selectedFolderId ? (
-          <EmptyFolderState onCreateNote={handleCreateNote} />
-        ) : (
-          <NoFolderSelectedState onCreateFolder={() => setCreatingFolder({ parentId: null })} />
-        )}
-      </div>
+      <div className="flex min-w-0 flex-1 flex-col overflow-hidden">{detail}</div>
 
-      {/* ─── Note context menu ─── */}
-      <AnimatePresence>
-        {noteContextMenu && selectedFolderId && (
-          <NoteContextMenu
-            noteId={noteContextMenu.noteId}
-            noteTitle={noteContextMenu.noteTitle}
-            position={noteContextMenu.position}
-            folders={folders}
-            currentFolderId={selectedFolderId}
-            onMove={(nId, fId) => void moveNote(nId, fId)}
-            onDelete={(nId, title) => setDeleteConfirm({ type: "note", id: nId, name: title })}
-            onClose={() => setNoteContextMenu(null)}
-          />
-        )}
-      </AnimatePresence>
+      {noteMenu && (
+        <NoteMenu
+          target={noteMenu}
+          open={noteMenuOpen}
+          folders={folders}
+          currentFolderId={selectedFolderId}
+          onMove={(noteId, folderId) => void moveNote(noteId, folderId)}
+          onDelete={(id, name) => setDeleteConfirm({ type: "note", id, name })}
+          onClose={() => setNoteMenuOpen(false)}
+        />
+      )}
 
-      {/* ─── Delete confirmation modal ─── */}
-      <AnimatePresence>
-        {deleteConfirm && (
-          <div className="fixed inset-0 z-[200] flex items-center justify-center">
-            <motion.div
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              exit={{ opacity: 0 }}
-              className="absolute inset-0 bg-black/50"
-              onClick={() => setDeleteConfirm(null)}
-            />
-            <motion.div
-              initial={{ opacity: 0, scale: 0.95, y: 8 }}
-              animate={{ opacity: 1, scale: 1, y: 0 }}
-              exit={{ opacity: 0, scale: 0.95, y: 8 }}
-              transition={{ type: "spring", stiffness: 320, damping: 28 }}
-              className="relative bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-700 rounded-xl p-5 max-w-[320px] mx-4 shadow-2xl"
-            >
-              <div className="flex items-center justify-between mb-3">
-                <h3 className="text-[14px] font-semibold text-zinc-900 dark:text-white">
-                  Delete {deleteConfirm.type}
-                </h3>
-                <button
-                  type="button"
-                  onClick={() => setDeleteConfirm(null)}
-                  className="p-1 rounded text-zinc-400 hover:text-zinc-600 dark:hover:text-zinc-300"
-                >
-                  <X size={14} />
-                </button>
-              </div>
-              <p className="text-[12px] text-zinc-500 dark:text-zinc-400 mb-4">
-                Are you sure you want to delete{" "}
-                <span className="font-medium text-zinc-700 dark:text-zinc-200">
-                  &quot;{deleteConfirm.name}&quot;
-                </span>
-                ?
-                {deleteConfirm.type === "folder" &&
-                  " All notes and subfolders inside will also be deleted."}
-              </p>
-              <div className="flex gap-2 justify-end">
-                <button
-                  type="button"
-                  onClick={() => setDeleteConfirm(null)}
-                  className="px-3 py-1.5 rounded-lg border border-zinc-200 dark:border-zinc-700 text-zinc-600 dark:text-zinc-400 text-[12px] font-medium hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="button"
-                  onClick={async () => {
-                    if (deleteConfirm.type === "folder") {
-                      await deleteFolder(deleteConfirm.id);
-                    } else {
-                      await deleteNote(deleteConfirm.id);
-                    }
-                    setDeleteConfirm(null);
-                  }}
-                  className="px-3 py-1.5 rounded-lg bg-red-500 text-white text-[12px] font-medium hover:bg-red-600 transition-colors"
-                >
-                  Delete
-                </button>
-              </div>
-            </motion.div>
-          </div>
-        )}
-      </AnimatePresence>
+      <ConfirmDialog
+        open={deleteConfirm !== null}
+        title={deleteConfirm?.type === "folder" ? "Delete folder?" : "Delete note?"}
+        confirmLabel="Delete"
+        onCancel={() => setDeleteConfirm(null)}
+        onConfirm={() => {
+          if (deleteConfirm?.type === "folder") void deleteFolder(deleteConfirm.id);
+          else if (deleteConfirm) void deleteNote(deleteConfirm.id);
+          setDeleteConfirm(null);
+        }}
+      >
+        &ldquo;{deleteConfirm?.name}&rdquo; will be permanently deleted
+        {deleteConfirm?.type === "folder" && ", along with all notes and subfolders inside"}. This
+        can&apos;t be undone.
+      </ConfirmDialog>
+    </div>
+  );
+}
+
+function PanelHeading({ title, children }: Readonly<{ title: string; children: React.ReactNode }>) {
+  return (
+    <div className="mb-0.5 flex h-7 shrink-0 items-center justify-between pr-2 pl-4">
+      <h2 className="text-body font-semibold text-ink">{title}</h2>
+      <div className="flex items-center gap-0.5">{children}</div>
     </div>
   );
 }

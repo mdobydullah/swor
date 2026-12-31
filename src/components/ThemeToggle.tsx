@@ -1,36 +1,33 @@
-import { cn } from "@/lib/utils";
 import { Moon, Sun } from "lucide-react";
 import { useTheme } from "next-themes";
 import { useEffect, useState } from "react";
+import { useSettingsStore } from "../stores/settingsStore";
+import { IconButton } from "./ui/Button";
 
-interface ThemeToggleProps {
-  className?: string;
-}
-
-export function ThemeToggle({ className }: ThemeToggleProps) {
+export function ThemeToggle() {
   const [mounted, setMounted] = useState(false);
   const { resolvedTheme, setTheme } = useTheme();
+  const setStoredTheme = useSettingsStore((s) => s.setTheme);
 
-  // Avoid hydration mismatch — only render after mount
+  // Avoid hydration mismatch: only render after mount
   useEffect(() => setMounted(true), []);
 
-  if (!mounted) return <div className="w-8 h-8" />;
+  if (!mounted) return <div className="size-7" />;
 
   const isDark = resolvedTheme === "dark";
 
+  function toggle() {
+    const next = isDark ? "light" : "dark";
+    setTheme(next);
+    // Settings → Theme and settings export read the stored value
+    setStoredTheme(next);
+  }
+
   return (
-    <button
-      type="button"
-      onClick={() => setTheme(isDark ? "light" : "dark")}
-      className={cn(
-        "flex items-center justify-center w-8 h-8 rounded-lg transition-colors",
-        "text-zinc-500 hover:text-zinc-900 dark:hover:text-white",
-        "hover:bg-zinc-100 dark:hover:bg-zinc-800",
-        className
-      )}
-      title={isDark ? "Switch to light mode" : "Switch to dark mode"}
-    >
-      {isDark ? <Sun size={16} /> : <Moon size={16} />}
-    </button>
+    <IconButton
+      label={isDark ? "Switch to light mode" : "Switch to dark mode"}
+      icon={isDark ? <Sun size={15} /> : <Moon size={15} />}
+      onClick={toggle}
+    />
   );
 }

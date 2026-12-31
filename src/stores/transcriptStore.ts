@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import type { SavedLanguage } from "../lib/languages";
 import type { ToneMode } from "../types/tone";
 
 export interface TranscriptSession {
@@ -6,17 +7,22 @@ export interface TranscriptSession {
   createdAt: string;
   durationSeconds: number;
   language: string;
+  /** Set for custom languages, whose name is lost once the user removes them. */
+  languageName?: string;
   toneMode: ToneMode;
   rawText: string;
   cleanText: string;
+  /** Why audio is missing from `rawText`: the first failure. Never saved to History. */
+  transcriptionFailure?: string;
 }
 
 interface TranscriptStore {
   sessions: TranscriptSession[];
   currentId: string | null;
   interimText: string;
-  startSession: (id: string, language: string, toneMode: ToneMode) => void;
+  startSession: (id: string, language: SavedLanguage, toneMode: ToneMode) => void;
   appendFinalText: (text: string) => void;
+  setTranscriptionFailure: (id: string, reason: string) => void;
   setInterimText: (text: string) => void;
   clearInterim: () => void;
   finalizeSession: (durationSeconds: number) => void;
@@ -36,7 +42,8 @@ export const useTranscriptStore = create<TranscriptStore>()((set, get) => ({
       id,
       createdAt: new Date().toISOString(),
       durationSeconds: 0,
-      language,
+      language: language.code,
+      languageName: language.name,
       toneMode,
       rawText: "",
       cleanText: "",
@@ -59,6 +66,14 @@ export const useTranscriptStore = create<TranscriptStore>()((set, get) => ({
               rawText: s.rawText ? `${s.rawText} ${text.trim()}` : text.trim(),
             }
           : s
+      ),
+    }));
+  },
+
+  setTranscriptionFailure: (id, reason) => {
+    set((state) => ({
+      sessions: state.sessions.map((s) =>
+        s.id === id ? { ...s, transcriptionFailure: s.transcriptionFailure ?? reason } : s
       ),
     }));
   },
