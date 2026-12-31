@@ -2,7 +2,7 @@
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follow [Semantic Versioning](https://semver.org).
 
-## [1.0.0] - 2026-12-31
+## [1.0.0] - 2027-01-01
 
 First release, for Macs with Apple Silicon and macOS 13 or later.
 
