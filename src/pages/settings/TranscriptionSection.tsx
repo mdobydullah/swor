@@ -1,43 +1,20 @@
 import { LocalModelList } from "../../components/LocalModelList";
 import { SegmentedControl } from "../../components/ui/SegmentedControl";
-import { describeFieldProblem } from "../../lib/providerSetup";
 import { isLocalSttAvailable } from "../../services/localSttService";
 import { findSTTProblem, getSTTConfig } from "../../services/sttService";
 import { useSettingsStore } from "../../stores/settingsStore";
 import type { TranscriptionProvider } from "../../stores/settingsStore";
-import {
-  CloudProviderFields,
-  CustomProviderFields,
-  KEY_HELP,
-  type ModelOption,
-} from "./ProviderFields";
-
-const MODELS: Record<"openai" | "groq", readonly ModelOption[]> = {
-  openai: [
-    { value: "gpt-4o-mini-transcribe", desc: "Fast, affordable", badge: "Default" },
-    { value: "gpt-4o-transcribe", desc: "Best accuracy" },
-    { value: "whisper-1", desc: "Legacy stable" },
-  ],
-  groq: [
-    { value: "whisper-large-v3-turbo", desc: "216x real-time speed", badge: "Recommended" },
-    { value: "whisper-large-v3", desc: "High accuracy" },
-    { value: "distil-whisper-large-v3-en", desc: "Lightweight" },
-  ],
-};
+import { CloudProviderFields, CustomProviderFields } from "./ProviderFields";
 
 export function TranscriptionSection() {
   const provider = useSettingsStore((s) => s.transcriptionProvider);
-  const model = useSettingsStore((s) => s.transcriptionModel);
+  const models = useSettingsStore((s) => s.transcriptionModels);
   const openaiApiKey = useSettingsStore((s) => s.openaiApiKey);
   const groqApiKey = useSettingsStore((s) => s.groqApiKey);
   const endpoint = useSettingsStore((s) => s.customTranscriptionEndpoint);
   const customApiKey = useSettingsStore((s) => s.customTranscriptionApiKey);
   const customModel = useSettingsStore((s) => s.customTranscriptionModel);
-  const problem = useSettingsStore((s) => {
-    const found = findSTTProblem(getSTTConfig(s, s.defaultLanguage));
-    if (found === null || provider === "local") return null;
-    return describeFieldProblem(found, provider, "transcription");
-  });
+  const problem = useSettingsStore((s) => findSTTProblem(getSTTConfig(s, s.defaultLanguage)));
   const setProvider = useSettingsStore((s) => s.setTranscriptionProvider);
   const setModel = useSettingsStore((s) => s.setTranscriptionModel);
   const setOpenaiApiKey = useSettingsStore((s) => s.setOpenaiApiKey);
@@ -47,11 +24,6 @@ export function TranscriptionSection() {
   const setCustomModel = useSettingsStore((s) => s.setCustomTranscriptionModel);
 
   const localAvailable = isLocalSttAvailable();
-
-  function handleProviderChange(next: TranscriptionProvider) {
-    setProvider(next);
-    if (next === "openai" || next === "groq") setModel(MODELS[next][0].value);
-  }
 
   return (
     <>
@@ -65,7 +37,7 @@ export function TranscriptionSection() {
             { value: "custom", label: "Custom" },
           ]}
           value={provider}
-          onChange={handleProviderChange}
+          onChange={setProvider}
         />
         {!localAvailable && provider !== "local" && (
           <p className="mt-1.5 text-label text-ink-3">
@@ -80,13 +52,13 @@ export function TranscriptionSection() {
         <CloudProviderFields
           key={provider}
           id={`transcription-${provider}`}
+          provider={provider}
+          feature="transcription"
           storedKey={provider === "openai" ? openaiApiKey : groqApiKey}
-          keyHelp={KEY_HELP[provider]}
           problem={problem}
           onSaveKey={provider === "openai" ? setOpenaiApiKey : setGroqApiKey}
-          models={MODELS[provider]}
-          model={model}
-          onModelChange={setModel}
+          model={models[provider]}
+          onModelChange={(model) => setModel(provider, model)}
         />
       )}
 
@@ -94,7 +66,7 @@ export function TranscriptionSection() {
         <CustomProviderFields
           id="transcription-custom"
           stored={{ endpoint, apiKey: customApiKey, model: customModel }}
-          suggestedModel="whisper"
+          feature="transcription"
           problem={problem}
           onSave={(next) => {
             setEndpoint(next.endpoint);

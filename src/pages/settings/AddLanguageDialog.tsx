@@ -1,18 +1,11 @@
-import { ArrowLeft, Check, Search, X } from "lucide-react";
-import {
-  type FormEvent,
-  type KeyboardEvent,
-  type RefObject,
-  useEffect,
-  useId,
-  useRef,
-  useState,
-} from "react";
+import { ArrowLeft, Check, X } from "lucide-react";
+import { type FormEvent, type RefObject, useEffect, useId, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { LanguageName } from "../../components/LanguageName";
 import { Button, IconButton } from "../../components/ui/Button";
 import { Dialog } from "../../components/ui/Dialog";
 import { Field, TextInput, problemProps } from "../../components/ui/Field";
+import { SearchList, type SearchOption } from "../../components/ui/SearchList";
 import {
   MAX_NAME_LENGTH,
   type SavedLanguage,
@@ -100,13 +93,6 @@ function Content({
 
 // ─── Catalog ───
 
-const optionCls = (active: boolean) =>
-  cn(
-    "flex min-h-8 cursor-default items-center gap-2 rounded-[6px] px-2.5 py-1 text-body text-ink",
-    active && "bg-pressed"
-  );
-
-/** The search field keeps the focus; the arrow keys move through the list below it. */
 function LanguageSearch({
   inputRef,
   query,
@@ -124,63 +110,49 @@ function LanguageSearch({
   onAdd: (language: SavedLanguage) => void;
   onCustom: () => void;
 }>) {
-  const listId = useId();
-  const listRef = useRef<HTMLDivElement>(null);
-  const [active, setActive] = useState(0);
-
   const results = searchLanguages(query);
-  /** The custom code option comes after the languages. */
-  const customIndex = results.length;
-  const optionId = (index: number) => `${listId}-${index}`;
-
-  function moveTo(index: number) {
-    setActive(index);
-    listRef.current?.querySelector(`[data-index="${index}"]`)?.scrollIntoView({ block: "nearest" });
-  }
-
-  function choose(index: number) {
-    if (index === customIndex) onCustom();
-    else if (!hasLanguage(languages, results[index].code)) onAdd({ code: results[index].code });
-  }
-
-  function handleKeyDown(e: KeyboardEvent) {
-    // Enter and the arrows belong to the input method while it is composing
-    if (e.nativeEvent.isComposing) return;
-    const count = customIndex + 1;
-    if (e.key === "ArrowDown") moveTo((active + 1) % count);
-    else if (e.key === "ArrowUp") moveTo((active - 1 + count) % count);
-    else if (e.key === "PageDown") moveTo(Math.min(active + 8, count - 1));
-    else if (e.key === "PageUp") moveTo(Math.max(active - 8, 0));
-    else if (e.key === "Enter") choose(active);
-    else return;
-    e.preventDefault();
-  }
+  const options: SearchOption[] = results.map((language) => {
+    const isAdded = hasLanguage(languages, language.code);
+    return {
+      id: language.code,
+      disabled: isAdded,
+      onChoose: () => onAdd({ code: language.code }),
+      content: (
+        <>
+          <span className={cn("min-w-0 flex-1 truncate", isAdded && "text-ink-3")}>
+            <LanguageName language={language} />
+          </span>
+          {isAdded ? (
+            <span className="flex shrink-0 items-center gap-1 text-label text-ink-3">
+              <Check size={13} aria-hidden="true" />
+              Added
+            </span>
+          ) : (
+            <span className="shrink-0 text-label text-ink-3">{language.code}</span>
+          )}
+        </>
+      ),
+    };
+  });
+  options.push({
+    id: "custom code",
+    separated: true,
+    onChoose: onCustom,
+    content: <span className="font-medium">Use a custom code</span>,
+  });
 
   return (
-    <>
-      <div className="shrink-0 border-b border-line px-4 pb-3">
-        <TextInput
-          ref={inputRef}
-          data-autofocus
-          role="combobox"
-          aria-label="Search languages"
-          aria-expanded
-          aria-autocomplete="list"
-          aria-controls={listId}
-          aria-activedescendant={optionId(active)}
-          autoComplete="off"
-          spellCheck={false}
-          placeholder="Search by name or code"
-          icon={<Search size={14} />}
-          value={query}
-          onChange={(e) => {
-            onQueryChange(e.target.value);
-            setActive(0);
-            listRef.current?.scrollTo({ top: 0 });
-          }}
-          onKeyDown={handleKeyDown}
-        />
-        {models && models.length > 0 && (
+    <SearchList
+      inputRef={inputRef}
+      label="Search languages"
+      listLabel="Languages"
+      placeholder="Search by name or code"
+      query={query}
+      onQueryChange={onQueryChange}
+      options={options}
+      note={
+        models &&
+        models.length > 0 && (
           <p className="mt-2 text-label text-ink-3">
             On-device models cover{" "}
             {new Intl.ListFormat("en-GB").format(
@@ -188,75 +160,17 @@ function LanguageSearch({
             )}
             . Other languages need another provider.
           </p>
-        )}
-      </div>
-
-      <div ref={listRef} className="min-h-0 flex-1 overflow-y-auto p-1.5">
-        {results.length === 0 && (
+        )
+      }
+      empty={
+        results.length === 0 && (
           <p className="px-2.5 pt-2.5 pb-3 text-body text-ink-3 [overflow-wrap:anywhere]">
             No language matches &ldquo;{query.trim()}&rdquo;. If your transcription service has its
             own code for it, add that instead.
           </p>
-        )}
-        <div
-          id={listId}
-          // biome-ignore lint/a11y/useSemanticElements: a <select> can't hold these rows
-          role="listbox"
-          tabIndex={-1}
-          aria-label="Languages"
-        >
-          {results.map((language, index) => {
-            const isAdded = hasLanguage(languages, language.code);
-            return (
-              // biome-ignore lint/a11y/useKeyWithClickEvents: the search field handles the keys
-              <div
-                key={language.code}
-                id={optionId(index)}
-                data-index={index}
-                // biome-ignore lint/a11y/useSemanticElements: <option> can't hold two languages
-                role="option"
-                tabIndex={-1}
-                aria-selected={index === active}
-                aria-disabled={isAdded}
-                onPointerMove={() => setActive(index)}
-                onMouseDown={(e) => e.preventDefault()}
-                onClick={() => choose(index)}
-                className={optionCls(index === active)}
-              >
-                <span className={cn("min-w-0 flex-1 truncate", isAdded && "text-ink-3")}>
-                  <LanguageName language={language} />
-                </span>
-                {isAdded ? (
-                  <span className="flex shrink-0 items-center gap-1 text-label text-ink-3">
-                    <Check size={13} aria-hidden="true" />
-                    Added
-                  </span>
-                ) : (
-                  <span className="shrink-0 text-label text-ink-3">{language.code}</span>
-                )}
-              </div>
-            );
-          })}
-          <div className={cn(results.length > 0 && "mt-1.5 border-t border-line pt-1.5")}>
-            {/* biome-ignore lint/a11y/useKeyWithClickEvents: the search field handles the keys */}
-            <div
-              id={optionId(customIndex)}
-              data-index={customIndex}
-              // biome-ignore lint/a11y/useSemanticElements: same kind of option as the ones above
-              role="option"
-              tabIndex={-1}
-              aria-selected={active === customIndex}
-              onPointerMove={() => setActive(customIndex)}
-              onMouseDown={(e) => e.preventDefault()}
-              onClick={onCustom}
-              className={cn(optionCls(active === customIndex), "font-medium")}
-            >
-              Use a custom code
-            </div>
-          </div>
-        </div>
-      </div>
-    </>
+        )
+      }
+    />
   );
 }
 

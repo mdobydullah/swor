@@ -76,6 +76,24 @@ export function Select({ className, children, ...props }: ComponentProps<"select
   );
 }
 
+/** Looks like a `Select` but opens something else, such as a dialog. */
+export function PickerButton({ className, children, ...props }: ComponentProps<"button">) {
+  return (
+    <button
+      type="button"
+      className={cn(
+        controlCls,
+        "flex h-control items-center justify-between gap-2 px-2.5 text-left shadow-control",
+        className
+      )}
+      {...props}
+    >
+      <span className="min-w-0 truncate">{children}</span>
+      <ChevronDown size={14} aria-hidden="true" className="shrink-0 text-ink-3" />
+    </button>
+  );
+}
+
 /** Props that tie a control to the `problem` shown by the `Field` around it. */
 export function problemProps(id: string, problem: string | null | undefined) {
   return problem ? ({ "aria-invalid": true, "aria-describedby": `${id}-problem` } as const) : {};
