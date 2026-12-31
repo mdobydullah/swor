@@ -82,6 +82,9 @@ pub fn run() {
             #[cfg(target_os = "macos")]
             commands::window::start_frontmost_tracker();
 
+            #[cfg(target_os = "macos")]
+            commands::window::keep_float_from_activating(app.handle());
+
             // If auto-launched with "Run in background" enabled, start hidden in tray
             let is_autostarted = std::env::args().any(|a| a == "--autostart");
             if is_autostarted && should_start_hidden(app) {
@@ -91,18 +94,28 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            commands::asr::asr_list_models,
+            commands::asr::asr_download_model,
+            commands::asr::asr_delete_model,
+            commands::asr::asr_check_ready,
+            commands::asr::asr_transcribe,
             commands::audio::start_recording,
             commands::audio::stop_recording,
             commands::permissions::request_mic_permission,
             commands::permissions::check_mic_permission,
+            commands::permissions::check_accessibility_access,
+            commands::permissions::request_accessibility_access,
             commands::http::http_post,
             commands::paste::hide_and_paste,
             commands::window::save_focus,
             commands::window::restore_focus,
             commands::window::show_float_window,
             commands::window::hide_float_window,
+            commands::window::expand_float_window,
+            commands::window::collapse_float_window,
             commands::window::hide_dock_icon,
             commands::window::show_dock_icon,
+            commands::window::show_main_window,
             commands::window::begin_recording_activity,
             commands::window::end_recording_activity,
             commands::window::enter_recording_keepalive,

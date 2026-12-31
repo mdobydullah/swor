@@ -1,3 +1,4 @@
+pub mod asr;
 pub mod audio;
 pub mod http;
 pub mod paste;
