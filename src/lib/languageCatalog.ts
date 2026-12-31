@@ -11,8 +11,9 @@ interface CatalogEntry {
 }
 
 /**
- * Every language in Whisper's own list except Cantonese (`yue`), which only its large-v3 models
- * know. Codes are the ones Whisper takes: ISO 639-1, except `haw` and `jw` (ISO says `jv`).
+ * Every language in Whisper's own list and those only the on-device models know: Kurdish, Kyrgyz
+ * and Odia. Of the Whisper models only large-v3 knows Cantonese (`yue`). Codes are the ones Whisper
+ * takes: ISO 639-1, except `haw`, `yue` and `jw` (ISO says `jv`).
  * Sorted by English name.
  */
 export const LANGUAGE_CATALOG: readonly CatalogEntry[] = [
@@ -36,6 +37,12 @@ export const LANGUAGE_CATALOG: readonly CatalogEntry[] = [
   { code: "br", label: "Breton", nativeLabel: "Brezhoneg" },
   { code: "bg", label: "Bulgarian", nativeLabel: "Български" },
   { code: "my", label: "Burmese", nativeLabel: "မြန်မာ", aliases: "Myanmar" },
+  {
+    code: "yue",
+    label: "Cantonese",
+    nativeLabel: "粵語",
+    aliases: "Yue Chinese",
+  },
   { code: "ca", label: "Catalan", nativeLabel: "Català", aliases: "Valencian" },
   { code: "zh", label: "Chinese", nativeLabel: "中文", aliases: "Mandarin" },
   { code: "hr", label: "Croatian", nativeLabel: "Hrvatski" },
@@ -67,6 +74,8 @@ export const LANGUAGE_CATALOG: readonly CatalogEntry[] = [
   { code: "kk", label: "Kazakh", nativeLabel: "Қазақша" },
   { code: "km", label: "Khmer", nativeLabel: "ខ្មែរ", aliases: "Cambodian" },
   { code: "ko", label: "Korean", nativeLabel: "한국어" },
+  { code: "ku", label: "Kurdish", nativeLabel: "Kurdî", aliases: "Kurmanji Sorani کوردی" },
+  { code: "ky", label: "Kyrgyz", nativeLabel: "Кыргызча", aliases: "Kirghiz" },
   { code: "lo", label: "Lao", nativeLabel: "ລາວ" },
   { code: "la", label: "Latin", nativeLabel: "Latina" },
   { code: "lv", label: "Latvian", nativeLabel: "Latviešu" },
@@ -85,6 +94,7 @@ export const LANGUAGE_CATALOG: readonly CatalogEntry[] = [
   { code: "no", label: "Norwegian", nativeLabel: "Norsk", aliases: "Bokmål" },
   { code: "nn", label: "Norwegian Nynorsk", nativeLabel: "Nynorsk" },
   { code: "oc", label: "Occitan", nativeLabel: "Occitan" },
+  { code: "or", label: "Odia", nativeLabel: "ଓଡ଼ିଆ", aliases: "Oriya" },
   { code: "ps", label: "Pashto", nativeLabel: "پښتو", rtl: true, aliases: "Pushto" },
   {
     code: "fa",

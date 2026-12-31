@@ -16,6 +16,8 @@ use tauri::async_runtime::{channel, spawn_blocking, Sender};
 use tauri::ipc::{InvokeBody, Request};
 use tauri::{command, AppHandle, Emitter, Manager};
 
+use super::asr_packs::PACKS;
+
 // ---------------------------------------------------------------------------
 // Catalog
 // ---------------------------------------------------------------------------
@@ -25,42 +27,19 @@ use tauri::{command, AppHandle, Emitter, Manager};
 const BASE_URL: &str = "https://huggingface.co/TelegramMessenger/TinyASR/resolve/0b8ad96c026b90e3d47e20fa2b3d7b0c87a68239/models";
 
 /// A file published gzipped and stored uncompressed (TinyASR cannot read gzip).
-struct Asset {
+pub(super) struct Asset {
     /// Name on disk; the published name is this plus `.gz`.
-    file: &'static str,
-    gz_bytes: u64,
-    gz_sha256: &'static str,
+    pub(super) file: &'static str,
+    pub(super) gz_bytes: u64,
+    pub(super) gz_sha256: &'static str,
 }
 
-struct Pack {
-    id: &'static str,
-    label: &'static str,
-    languages: &'static [&'static str],
-    asset: Asset,
+pub(super) struct Pack {
+    pub(super) id: &'static str,
+    pub(super) label: &'static str,
+    pub(super) languages: &'static [&'static str],
+    pub(super) asset: Asset,
 }
-
-const PACKS: &[Pack] = &[
-    Pack {
-        id: "bn",
-        label: "Bangla",
-        languages: &["bn"],
-        asset: Asset {
-            file: "bn.tzf",
-            gz_bytes: 35_834_382,
-            gz_sha256: "acf676cdf33b97072f83224a5af7af105f1a4d86d7e448b6a4afc5d387cba791",
-        },
-    },
-    Pack {
-        id: "en-es-it-pt",
-        label: "English, Spanish, Italian, Portuguese",
-        languages: &["en", "es", "it", "pt"],
-        asset: Asset {
-            file: "en-es-it-pt.tzf",
-            gz_bytes: 32_201_841,
-            gz_sha256: "7f2dcfcf16abd076769291aff538afa48ae08697c1ec69b90c7b9896f28b2e20",
-        },
-    },
-];
 
 /// Voice activity detection, needed by every pack.
 const VAD: Asset = Asset {
@@ -85,6 +64,12 @@ const LANGUAGE_HEADER: &str = "x-asr-language";
 const CANDIDATES_HEADER: &str = "x-asr-candidates";
 const PROGRESS_EVENT: &str = "asr-download-progress";
 const PROGRESS_INTERVAL: Duration = Duration::from_millis(100);
+
+/// Codes the models spell differently.
+const MODEL_CODES: &[(&str, &str)] = &[("nn", "no-Nynorsk")];
+
+/// One code for languages that only the audio can tell apart: Kurmanji and Sorani.
+const HEARD_LANGUAGES: &[&str] = &["ku"];
 
 /// 0.2 s: anything shorter is an accidental tap, not speech.
 const MIN_SAMPLES: usize = tinyasr::SAMPLE_RATE as usize / 5;
@@ -195,6 +180,24 @@ fn resolve_language(
     }
 }
 
+/// What the models call a language of the catalog.
+fn model_code(language: &'static str) -> &'static str {
+    MODEL_CODES
+        .iter()
+        .find(|(code, _)| *code == language)
+        .map_or(language, |(_, model_code)| model_code)
+}
+
+/// Which of `candidates` a detected code stands for. It can be more exact than the
+/// candidate, such as "ku-Sorani" for "ku".
+fn find_detected(detected: &str, candidates: &[&'static str]) -> Option<&'static str> {
+    candidates.iter().copied().find(|language| {
+        detected
+            .strip_prefix(model_code(language))
+            .is_some_and(|variant| variant.is_empty() || variant.starts_with('-'))
+    })
+}
+
 fn installed_packs(dir: &Path) -> Vec<&'static str> {
     PACKS
         .iter()
@@ -221,7 +224,8 @@ fn check_ready(dir: &Path, language: &str, candidates: &[String]) -> Result<(), 
     .map(|_| ())
 }
 
-/// The installed pack covering a language and the catalog's copy of its code.
+/// The installed pack to use for a language and the catalog's copy of its code. When
+/// several cover it, the first in the catalog's order of preference.
 fn find_language(code: &str, installed: &[&str]) -> Option<(&'static str, &'static str)> {
     PACKS
         .iter()
@@ -332,20 +336,32 @@ impl Engine {
         let installed = installed_packs(dir);
 
         let mut resolution = resolve_language(requested, candidates, &installed)?;
-        if let Resolution::Detect(candidates) = &resolution {
-            let Some((language, _)) = self.lid(dir)?.detect(pcm, candidates) else {
-                return Ok(AsrTranscript::empty(AUTO));
+        let possible = match &resolution {
+            Resolution::Detect(languages) => languages.clone(),
+            Resolution::Use { language, .. } if HEARD_LANGUAGES.contains(language) => {
+                vec![*language]
+            }
+            Resolution::Use { .. } => vec![],
+        };
+        let mut detected = None;
+        if !possible.is_empty() {
+            let codes: Vec<&str> = possible.iter().map(|l| model_code(l)).collect();
+            let Some((code, _)) = self.lid(dir)?.detect(pcm, &codes) else {
+                return Ok(AsrTranscript::empty(requested));
             };
-            resolution = resolve_language(&language, &[], &installed)?;
+            let language =
+                find_detected(&code, &possible).ok_or("Could not detect the spoken language.")?;
+            resolution = resolve_language(language, &[], &installed)?;
+            detected = Some(code);
         }
         let Resolution::Use { pack_id, language } = resolution else {
             return Err("Could not detect the spoken language.".into());
         };
+        let spoken = detected.as_deref().unwrap_or(model_code(language));
 
         let models = self.models(dir, find_pack(pack_id)?)?;
-        let mut transcription =
-            tinyasr::Transcription::new(models, language, tinyasr::DEFAULT_BEAM)
-                .map_err(|e| format!("On-device transcription failed: {e}"))?;
+        let mut transcription = tinyasr::Transcription::new(models, spoken, tinyasr::DEFAULT_BEAM)
+            .map_err(|e| format!("On-device transcription failed: {e}"))?;
         transcription.push(pcm);
         transcription.finish();
         let words: Vec<tinyasr::Word> = transcription.flatten().collect();
@@ -439,7 +455,7 @@ impl Drop for TempFile {
 }
 
 struct Progress<'a> {
-    app: &'a AppHandle,
+    report: &'a (dyn Fn(AsrDownloadProgress) + Send + Sync),
     id: &'static str,
     downloaded: u64,
     total: u64,
@@ -459,14 +475,11 @@ impl Progress<'_> {
 
     fn emit(&mut self) {
         self.last_emit = Some(Instant::now());
-        let _ = self.app.emit(
-            PROGRESS_EVENT,
-            AsrDownloadProgress {
-                id: self.id,
-                downloaded_bytes: self.downloaded,
-                total_bytes: self.total,
-            },
-        );
+        (self.report)(AsrDownloadProgress {
+            id: self.id,
+            downloaded_bytes: self.downloaded,
+            total_bytes: self.total,
+        });
     }
 }
 
@@ -516,6 +529,48 @@ async fn download_asset(
     .await
     .map_err(|e| format!("Could not unpack the model: {e}"))?
     .map_err(|e| format!("Could not unpack the model: {e}"))
+}
+
+/// Download a pack together with any shared asset still missing. The pack comes
+/// last, so "installed" implies everything it needs is there too.
+async fn download_pack(
+    dir: &Path,
+    pack: &'static Pack,
+    report: &(dyn Fn(AsrDownloadProgress) + Send + Sync),
+) -> Result<(), String> {
+    fs::create_dir_all(dir).map_err(|e| format!("Could not create the models folder: {e}"))?;
+
+    let missing: Vec<&'static Asset> = SHARED_ASSETS
+        .iter()
+        .copied()
+        .chain([&pack.asset])
+        .filter(|asset| !is_installed(dir, asset))
+        .collect();
+    if missing.is_empty() {
+        return Ok(());
+    }
+
+    // No overall timeout (slow connections are fine), only one for stalls.
+    // The hashes are of the gzipped files, so they must arrive undecoded.
+    let client = reqwest::Client::builder()
+        .connect_timeout(Duration::from_secs(30))
+        .read_timeout(Duration::from_secs(60))
+        .no_gzip()
+        .build()
+        .map_err(|e| format!("Model download failed: {e}"))?;
+
+    let mut progress = Progress {
+        report,
+        id: pack.id,
+        downloaded: 0,
+        total: missing.iter().map(|asset| asset.gz_bytes).sum(),
+        last_emit: None,
+    };
+    for asset in missing {
+        download_asset(&client, dir, asset, &mut progress).await?;
+    }
+    progress.emit();
+    Ok(())
 }
 
 fn corrupt_download(asset: &Asset) -> String {
@@ -586,47 +641,14 @@ pub async fn asr_list_models(app: AppHandle) -> Result<Vec<AsrModelInfo>, String
         .collect())
 }
 
-/// Download a pack together with any shared asset still missing. The pack comes
-/// last, so "installed" implies everything it needs is there too.
 #[command]
 pub async fn asr_download_model(app: AppHandle, id: String) -> Result<(), String> {
     let pack = find_pack(&id)?;
     let _slot = DownloadSlot::claim(pack.id)?;
-
-    let dir = models_dir(&app)?;
-    fs::create_dir_all(&dir).map_err(|e| format!("Could not create the models folder: {e}"))?;
-
-    let missing: Vec<&'static Asset> = SHARED_ASSETS
-        .iter()
-        .copied()
-        .chain([&pack.asset])
-        .filter(|asset| !is_installed(&dir, asset))
-        .collect();
-    if missing.is_empty() {
-        return Ok(());
-    }
-
-    // No overall timeout (slow connections are fine), only one for stalls.
-    // The hashes are of the gzipped files, so they must arrive undecoded.
-    let client = reqwest::Client::builder()
-        .connect_timeout(Duration::from_secs(30))
-        .read_timeout(Duration::from_secs(60))
-        .no_gzip()
-        .build()
-        .map_err(|e| format!("Model download failed: {e}"))?;
-
-    let mut progress = Progress {
-        app: &app,
-        id: pack.id,
-        downloaded: 0,
-        total: missing.iter().map(|asset| asset.gz_bytes).sum(),
-        last_emit: None,
-    };
-    for asset in missing {
-        download_asset(&client, &dir, asset, &mut progress).await?;
-    }
-    progress.emit();
-    Ok(())
+    download_pack(&models_dir(&app)?, pack, &|progress| {
+        let _ = app.emit(PROGRESS_EVENT, progress);
+    })
+    .await
 }
 
 /// Shared assets stay: they are small and every other pack needs them.
@@ -789,6 +811,81 @@ mod tests {
         assert_eq!(resolve_auto("en,es", &["bn"]), none);
     }
 
+    /// The pack used for a language when all of these are installed.
+    fn preferred(code: &str, installed: &[&str]) -> Option<&'static str> {
+        find_language(code, installed).map(|(pack_id, _)| pack_id)
+    }
+
+    #[test]
+    fn prefers_one_pack_for_shared_languages() {
+        let all: Vec<&str> = PACKS.iter().map(|p| p.id).collect();
+        assert_eq!(preferred("bn", &all), Some("bn"));
+        assert_eq!(preferred("fa", &all), Some("fa"));
+        assert_eq!(preferred("en", &all), Some("en-ru-uk"));
+        // Without the preferred one, the next
+        assert_eq!(
+            preferred("bn", &["gu-bn-pa-si-or-as"]),
+            Some("gu-bn-pa-si-or-as")
+        );
+        assert_eq!(preferred("fa", &["en-fa"]), Some("en-fa"));
+        assert_eq!(
+            preferred("en", &["en-fa", "en-km", "en-es-it-pt"]),
+            Some("en-es-it-pt")
+        );
+        assert_eq!(preferred("en", &["en-fa", "en-km"]), Some("en-km"));
+        // The order they are given in changes nothing
+        assert_eq!(
+            preferred("en", &["en-es-it-pt", "en-ru-uk"]),
+            Some("en-ru-uk")
+        );
+
+        // Only these are shared, so no other language needs a preference
+        let mut shared: Vec<&str> = PACKS
+            .iter()
+            .flat_map(|p| p.languages)
+            .copied()
+            .filter(|l| PACKS.iter().filter(|p| p.languages.contains(l)).count() > 1)
+            .collect();
+        shared.sort_unstable();
+        shared.dedup();
+        assert_eq!(shared, ["bn", "en", "fa"]);
+    }
+
+    #[test]
+    fn auto_uses_the_packs_of_all_candidates() {
+        assert_eq!(
+            resolve_auto("ku,en,ja,sw", &["ku", "en-es-it-pt", "ja", "ko"]),
+            Ok(Resolution::Detect(vec!["ku", "en", "ja"]))
+        );
+    }
+
+    #[test]
+    fn matches_detected_codes_to_candidates() {
+        assert_eq!(find_detected("ku-Sorani", &["en", "ku"]), Some("ku"));
+        assert_eq!(find_detected("no-Nynorsk", &["nn", "sv"]), Some("nn"));
+        assert_eq!(find_detected("no", &["nn", "no"]), Some("no"));
+        assert_eq!(find_detected("kum", &["ku"]), None);
+    }
+
+    #[test]
+    fn catalog_is_consistent() {
+        let mut ids: Vec<&str> = PACKS.iter().map(|p| p.id).collect();
+        ids.sort_unstable();
+        ids.dedup();
+        assert_eq!(ids.len(), PACKS.len());
+        for Pack {
+            id,
+            languages,
+            asset,
+            ..
+        } in PACKS
+        {
+            assert_eq!(asset.file, format!("{id}.tzf"));
+            assert!(asset.gz_bytes > 0 && asset.gz_sha256.len() == 64, "{id}");
+            assert!(!languages.is_empty(), "{id}");
+        }
+    }
+
     #[test]
     fn check_ready_matches_transcription_errors() -> io::Result<()> {
         let dir = std::env::temp_dir().join(format!("swor-asr-ready-{}", std::process::id()));
@@ -871,6 +968,34 @@ mod tests {
             started.elapsed()
         );
         assert!(!result.text.is_empty());
+        Ok(())
+    }
+
+    /// Downloads for real and loads the result. Use a folder that isn't the app's:
+    /// `SWOR_ASR_MODELS_DIR=<empty dir> SWOR_ASR_PACK=en-fa
+    /// cargo test --lib -- --ignored downloads_and_loads_a_pack --nocapture`.
+    #[test]
+    #[ignore = "downloads a model"]
+    fn downloads_and_loads_a_pack() -> Result<(), String> {
+        let var = |name: &str| std::env::var(name).map_err(|_| format!("{name} is not set"));
+        let dir = PathBuf::from(var("SWOR_ASR_MODELS_DIR")?);
+        let pack = find_pack(&var("SWOR_ASR_PACK")?)?;
+
+        let last = Mutex::new((0, 0));
+        tauri::async_runtime::block_on(download_pack(&dir, pack, &|progress| {
+            *lock(&last) = (progress.downloaded_bytes, progress.total_bytes);
+        }))?;
+        let (downloaded, total) = *lock(&last);
+        assert_eq!(downloaded, total);
+
+        let mut engine = Engine::default();
+        engine.lid(&dir)?;
+        let models = engine.models(&dir, pack)?;
+        println!("{}: {downloaded} bytes, {:?}", pack.id, models.langs());
+        for language in pack.languages {
+            tinyasr::Transcription::new(models, model_code(language), tinyasr::DEFAULT_BEAM)
+                .map_err(|e| format!("{language}: {e}"))?;
+        }
         Ok(())
     }
 

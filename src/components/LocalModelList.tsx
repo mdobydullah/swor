@@ -2,13 +2,14 @@ import { Download, Plus, RotateCcw, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { useLocalSttModels } from "../hooks/useLocalSttModels";
 import { formatMegabytes } from "../lib/formatters";
-import { AUTO, findPacks, getLanguageLabel, hasLanguage } from "../lib/languages";
+import { AUTO, getLanguageLabel, hasLanguage, suggestPacks } from "../lib/languages";
 import {
   type LocalModel,
   type LocalModelDownloadProgress,
   isLocalSttAvailable,
 } from "../services/localSttService";
 import { useSettingsStore } from "../stores/settingsStore";
+import { AllModelsDialog } from "./AllModelsDialog";
 import { Button, IconButton } from "./ui/Button";
 import { Callout } from "./ui/Callout";
 import { ConfirmDialog } from "./ui/Dialog";
@@ -144,7 +145,9 @@ function ModelListBody({
   state: ReturnType<typeof useLocalSttModels>;
   onDelete: (model: LocalModel) => void;
 }>) {
-  const { models, progress, downloadingId, downloadedIds, isBusy, downloadModel } = state;
+  const { models, progress, downloadingId, requestedIds, downloadedIds, isBusy, downloadModel } =
+    state;
+  const [showsAll, setShowsAll] = useState(false);
   const languages = useSettingsStore((s) => s.languages);
 
   if (models.isPending) {
@@ -183,22 +186,51 @@ function ModelListBody({
     return <p className="px-3.5 py-3 text-body text-ink-3">No models available.</p>;
   }
 
-  // The ones for the user's languages first
-  const relevant = new Set(findPacks(models.data, AUTO, languages));
-  const sorted = [...relevant, ...models.data.filter((model) => !relevant.has(model))];
+  // Installed first, then what the user's languages still need. The rest is behind "Show all".
+  const suggested = suggestPacks(models.data, AUTO, languages);
+  const listed = [
+    ...models.data.filter((model) => model.installed),
+    ...models.data.filter(
+      (model) => !model.installed && (suggested.includes(model) || requestedIds.includes(model.id))
+    ),
+  ];
+  const languageCount = new Set(models.data.flatMap((model) => model.languages)).size;
 
-  return sorted.map((model) => (
-    <LocalModelRow
-      key={model.id}
-      model={model}
-      isDownloading={downloadingId === model.id}
-      isNew={downloadedIds.includes(model.id)}
-      isBusy={isBusy}
-      progress={progress?.id === model.id ? progress : null}
-      onDownload={() => downloadModel(model.id)}
-      onDelete={() => onDelete(model)}
-    />
-  ));
+  return (
+    <>
+      {listed.map((model) => (
+        <LocalModelRow
+          key={model.id}
+          model={model}
+          isDownloading={downloadingId === model.id}
+          isNew={downloadedIds.includes(model.id)}
+          isBusy={isBusy}
+          progress={progress?.id === model.id ? progress : null}
+          onDownload={() => downloadModel(model.id)}
+          onDelete={() => onDelete(model)}
+        />
+      ))}
+      <SettingsRow
+        label="More languages"
+        help={`${models.data.length} models for ${languageCount} languages`}
+      >
+        <Button size="sm" onClick={() => setShowsAll(true)}>
+          Show all languages
+        </Button>
+      </SettingsRow>
+      <AllModelsDialog
+        open={showsAll}
+        models={models.data}
+        downloadingId={downloadingId}
+        isBusy={isBusy}
+        onDownload={(id) => {
+          setShowsAll(false);
+          downloadModel(id);
+        }}
+        onClose={() => setShowsAll(false)}
+      />
+    </>
+  );
 }
 
 /** Download/delete list for the on-device transcription models. */

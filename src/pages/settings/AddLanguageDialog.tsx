@@ -10,7 +10,6 @@ import {
   MAX_NAME_LENGTH,
   type SavedLanguage,
   describeCodeProblem,
-  getLanguageLabel,
   hasLanguage,
   isValidCode,
   searchLanguages,
@@ -111,8 +110,11 @@ function LanguageSearch({
   onCustom: () => void;
 }>) {
   const results = searchLanguages(query);
+  const onDevice = models && models.length > 0 && new Set(models.flatMap((m) => m.languages));
   const options: SearchOption[] = results.map((language) => {
     const isAdded = hasLanguage(languages, language.code);
+    const detail =
+      onDevice && !onDevice.has(language.code) ? "Not available on-device" : language.code;
     return {
       id: language.code,
       disabled: isAdded,
@@ -128,7 +130,7 @@ function LanguageSearch({
               Added
             </span>
           ) : (
-            <span className="shrink-0 text-label text-ink-3">{language.code}</span>
+            <span className="shrink-0 text-label text-ink-3">{detail}</span>
           )}
         </>
       ),
@@ -151,14 +153,9 @@ function LanguageSearch({
       onQueryChange={onQueryChange}
       options={options}
       note={
-        models &&
-        models.length > 0 && (
+        onDevice && (
           <p className="mt-2 text-label text-ink-3">
-            On-device models cover{" "}
-            {new Intl.ListFormat("en-GB").format(
-              models.flatMap((model) => model.languages).map((code) => getLanguageLabel(code))
-            )}
-            . Other languages need another provider.
+            On-device models cover {onDevice.size} languages. The others need another provider.
           </p>
         )
       }
@@ -227,7 +224,7 @@ function CustomLanguageForm({
         label="Code"
         htmlFor={`${id}-code`}
         problem={shownCodeProblem}
-        help="For example yue, bn-IN or sr-Latn"
+        help="For example bn-IN or sr-Latn"
       >
         <TextInput
           ref={codeRef}

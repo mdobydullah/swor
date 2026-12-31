@@ -80,6 +80,10 @@ export function useLocalSttModels() {
   const downloadingId = useDownloadingModelId();
 
   // Forgotten a few minutes after Settings closes, like any finished mutation
+  const requestedIds = useMutationState({
+    filters: { mutationKey: DOWNLOAD_KEY },
+    select: (mutation) => mutation.state.variables,
+  });
   const downloadedIds = useMutationState({
     filters: { mutationKey: DOWNLOAD_KEY, status: "success" },
     select: (mutation) => mutation.state.variables,
@@ -96,6 +100,8 @@ export function useLocalSttModels() {
     models,
     progress: progress ?? null,
     downloadingId,
+    /** Models the user just chose to download, whether or not that worked. */
+    requestedIds: requestedIds.filter((id) => typeof id === "string"),
     /** Models downloaded just now. */
     downloadedIds: downloadedIds.filter((id) => typeof id === "string"),
     isBusy,

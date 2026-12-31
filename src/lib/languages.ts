@@ -36,7 +36,7 @@ function toSearchText(text: string): string {
     .toLowerCase();
 }
 
-/** The languages Whisper accepts, sorted by English name. */
+/** The languages of the catalog, sorted by English name. */
 const LANGUAGES: readonly Language[] = LANGUAGE_CATALOG.map(
   ({ rtl = false, aliases = "", ...entry }) => ({
     ...entry,
@@ -184,6 +184,39 @@ export function findPacks<T extends LocalPack>(
 ): T[] {
   const codes = code === AUTO ? languages.map((l) => l.code) : [code];
   return packs.filter((pack) => pack.languages.some((l) => codes.includes(l)));
+}
+
+/**
+ * What to download for a language or, for Auto-detect, for the user's languages. As few models as
+ * cover those without an installed one. Between equals the first wins, which is the one the app
+ * would use if both were installed.
+ */
+export function suggestPacks<T extends LocalPack>(
+  packs: readonly T[],
+  code: string,
+  languages: readonly SavedLanguage[]
+): T[] {
+  const codes = code === AUTO ? languages.map((l) => l.code) : [code];
+  const installed = packs.filter((pack) => pack.installed);
+  let missing = codes.filter((l) => !installed.some((pack) => pack.languages.includes(l)));
+
+  const suggested: T[] = [];
+  while (missing.length > 0) {
+    let best: T | null = null;
+    let bestCount = 0;
+    for (const pack of packs) {
+      const count = missing.filter((l) => pack.languages.includes(l)).length;
+      if (count > bestCount) {
+        best = pack;
+        bestCount = count;
+      }
+    }
+    if (best === null) break;
+    const { languages: covered } = best;
+    suggested.push(best);
+    missing = missing.filter((l) => !covered.includes(l));
+  }
+  return suggested;
 }
 
 /**
