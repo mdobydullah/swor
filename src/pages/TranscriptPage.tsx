@@ -12,24 +12,25 @@ import {
   formatWordCount,
 } from "../lib/formatters";
 import { AUTO, type SavedLanguage, getLanguage } from "../lib/languages";
+import type { ProviderConnection } from "../lib/providerSetup";
+import { getSelectableTones, getToneLabel, getTranscriptTone } from "../lib/tones";
 import { cn } from "../lib/utils";
-import { type IntelligenceConfig, cleanText, resolveIntelligence } from "../services/llmService";
+import { cleanText, resolveIntelligence } from "../services/llmService";
 import { getTranscriptById, saveTranscript } from "../services/storageService";
 import { useRecordingStore } from "../stores/recordingStore";
 import { useSettingsModalStore } from "../stores/settingsModalStore";
 import { useSettingsStore } from "../stores/settingsStore";
 import { useTranscriptStore } from "../stores/transcriptStore";
 import type { TranscriptSession } from "../stores/transcriptStore";
-import { TONE_OPTIONS, getToneLabel } from "../types/tone";
-import type { ToneMode } from "../types/tone";
+import type { Tone } from "../types/tone";
 import type { Transcript } from "../types/transcript";
 
 async function runActionsInSequence(
   text: string,
-  tone: ToneMode,
+  tone: Tone,
   language: SavedLanguage,
   actions: { prompt: string }[],
-  config: IntelligenceConfig
+  config: ProviderConnection
 ): Promise<string> {
   let result = text;
   for (const action of actions) {
@@ -45,10 +46,11 @@ export function TranscriptPage() {
 
   const getSession = useTranscriptStore((s) => s.getSession);
   const setCleanText = useTranscriptStore((s) => s.setCleanText);
-  const setSessionToneMode = useTranscriptStore((s) => s.setToneMode);
+  const setSessionTone = useTranscriptStore((s) => s.setTone);
   const storeSession = id ? getSession(id) : undefined;
 
   const aiActions = useSettingsStore((s) => s.aiActions);
+  const tones = useSettingsStore((s) => s.tones);
   const selectedActionIds = useRecordingStore((s) => s.selectedActionIds);
   const actionsToRun = selectedActionIds
     .map((id) => aiActions.find((a) => a.id === id))
@@ -85,6 +87,7 @@ export function TranscriptPage() {
             language: t.language,
             languageName: t.languageName,
             toneMode: t.toneMode,
+            toneName: t.toneName,
             rawText: t.rawText,
             cleanText: t.cleanText,
           });
@@ -95,12 +98,16 @@ export function TranscriptPage() {
 
   // A transcript opened from History lives here, not in the store, so update both
   const updateSession = useCallback(
-    (sessionId: string, updates: Partial<Pick<TranscriptSession, "cleanText" | "toneMode">>) => {
-      if (updates.cleanText !== undefined) setCleanText(sessionId, updates.cleanText);
-      if (updates.toneMode !== undefined) setSessionToneMode(sessionId, updates.toneMode);
+    (sessionId: string, { cleanText, tone }: { cleanText?: string; tone?: Tone }) => {
+      if (cleanText !== undefined) setCleanText(sessionId, cleanText);
+      if (tone) setSessionTone(sessionId, tone);
+      const updates: Partial<TranscriptSession> = {
+        ...(cleanText !== undefined && { cleanText }),
+        ...(tone && { toneMode: tone.id, toneName: tone.name }),
+      };
       setHistorySession((prev) => (prev?.id === sessionId ? { ...prev, ...updates } : prev));
     },
-    [setCleanText, setSessionToneMode]
+    [setCleanText, setSessionTone]
   );
 
   const session = storeSession ?? historySession ?? undefined;
@@ -114,15 +121,17 @@ export function TranscriptPage() {
     setIsCleaningUp(true);
     setCleanupError(null);
 
+    const tone = getTranscriptTone(session.toneMode, tones);
     runActionsInSequence(
       session.rawText,
-      session.toneMode,
+      tone,
       { code: session.language, name: session.languageName },
       actionsToRun,
       intelligence.config
     )
       .then((cleaned) => {
-        updateSession(session.id, { cleanText: cleaned });
+        // With the tone too: it is another one if the transcript's own was deleted
+        updateSession(session.id, { cleanText: cleaned, tone });
       })
       .catch((err: unknown) => {
         setCleanupError(err instanceof Error ? err.message : "Cleanup failed. Check your API key.");
@@ -140,18 +149,18 @@ export function TranscriptPage() {
     cleanupEnabled,
     intelligence,
     actionsToRun,
+    tones,
     updateSession,
   ]);
 
-  async function handleReprocess(newTone: ToneMode) {
+  async function handleReprocess(newTone: Tone) {
     if (!session || !cleanupEnabled || isReprocessing) return;
     if (!intelligence.ready) {
       setReprocessRefused(true);
       return;
     }
-    if (newTone === session.toneMode) return;
 
-    updateSession(session.id, { toneMode: newTone });
+    updateSession(session.id, { tone: newTone });
     setIsReprocessing(true);
     setCleanupError(null);
 
@@ -188,7 +197,6 @@ export function TranscriptPage() {
     const transcript: Transcript = {
       ...savedFields,
       wordCount: countWords(text),
-      plan: "free",
     };
     await saveTranscript(transcript);
     setSaved(true);
@@ -256,7 +264,7 @@ export function TranscriptPage() {
           ...(session.language === AUTO
             ? []
             : [getLanguage({ code: session.language, name: session.languageName }).label]),
-          getToneLabel(session.toneMode),
+          getToneLabel(session.toneMode, tones, session.toneName),
           formatWordCount(countWords(outputText)),
         ].join(" · ")}
         actions={
@@ -316,7 +324,7 @@ export function TranscriptPage() {
 
             {isBusy ? (
               <TextSkeleton
-                label={isReprocessing ? "Changing the tone…" : "Cleaning up the text…"}
+                label={isReprocessing ? "Re-processing the text…" : "Cleaning up the text…"}
               />
             ) : (
               <p
@@ -335,37 +343,48 @@ export function TranscriptPage() {
             <aside className="flex max-w-[640px] flex-col gap-5 border-line max-lg:border-t max-lg:pt-5 lg:border-l lg:pl-6">
               {canReprocess && (
                 <section>
-                  <h2 id="reprocess-title" className="mb-2 text-body font-medium text-ink">
-                    Re-process as
-                  </h2>
+                  <div className="mb-2 flex items-center justify-between gap-2">
+                    <h2 id="reprocess-title" className="text-body font-medium text-ink">
+                      Re-process as
+                    </h2>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      className="-my-1 -mr-2.5"
+                      onClick={() => openSettings(true, "tones")}
+                    >
+                      Manage tones
+                    </Button>
+                  </div>
                   <fieldset
                     disabled={isBusy}
                     aria-labelledby="reprocess-title"
                     className="flex flex-wrap gap-1.5"
                   >
-                    {TONE_OPTIONS.map(({ value, label }) => {
-                      const active = session.toneMode === value;
+                    {getSelectableTones(tones).map((tone) => {
+                      const active = session.toneMode === tone.id;
                       return (
                         <button
-                          key={value}
+                          key={tone.id}
                           type="button"
                           aria-pressed={active}
-                          onClick={() => void handleReprocess(value)}
+                          title={active ? "Run this tone again" : undefined}
+                          onClick={() => void handleReprocess(tone)}
                           className={cn(
-                            "h-control-sm rounded-control border px-2.5 text-label font-medium transition-colors disabled:opacity-45",
+                            "h-control-sm max-w-full truncate rounded-control border px-2.5 text-label font-medium transition-colors disabled:opacity-45",
                             active
-                              ? "border-accent-line bg-accent-subtle text-accent-ink"
+                              ? "border-accent-line bg-accent-subtle text-accent-ink enabled:hover:border-accent"
                               : "border-line text-ink-2 enabled:hover:border-line-strong enabled:hover:bg-hover enabled:hover:text-ink enabled:active:bg-pressed"
                           )}
                         >
-                          {label}
+                          <bdi>{tone.name}</bdi>
                         </button>
                       );
                     })}
                   </fieldset>
                   {reprocessRefused && !intelligence.ready && (
                     <p role="alert" className="mt-2 text-label text-warning-ink">
-                      Can't change the tone yet. {intelligence.reason}
+                      Can't re-process yet. {intelligence.reason}
                     </p>
                   )}
                 </section>

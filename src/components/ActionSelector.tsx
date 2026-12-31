@@ -1,12 +1,9 @@
-import { cn } from "../lib/utils";
 import { resolveIntelligence } from "../services/llmService";
 import { useRecordingStore } from "../stores/recordingStore";
 import { useSettingsModalStore } from "../stores/settingsModalStore";
 import { useSettingsStore } from "../stores/settingsStore";
-import { MenuItem } from "./ui/Menu";
+import { MenuItem, MenuNote } from "./ui/Menu";
 import { Selector, type SelectorVariant } from "./ui/Selector";
-
-const noteCls = "max-w-[240px] px-2 py-1.5 text-label text-ink-3";
 
 export function ActionSelector({ variant }: Readonly<{ variant?: SelectorVariant }>) {
   const selectedActionIds = useRecordingStore((s) => s.selectedActionIds);
@@ -36,7 +33,7 @@ export function ActionSelector({ variant }: Readonly<{ variant?: SelectorVariant
   const isBlocked = setupProblem !== null && validSelectedIds.length > 0;
 
   let value = `${validSelectedIds.length} actions`;
-  if (validSelectedIds.length === 0) value = variant === "compact" ? "No actions" : "Off";
+  if (validSelectedIds.length === 0) value = "No actions";
   if (validSelectedIds.length === 1) {
     const title = enabledActions.find((a) => a.id === validSelectedIds[0])?.title;
     value = variant === "compact" || !title ? "1 action" : title;
@@ -47,7 +44,7 @@ export function ActionSelector({ variant }: Readonly<{ variant?: SelectorVariant
       {(close) =>
         enabledActions.length === 0 ? (
           <>
-            <p className={noteCls}>No actions are enabled. Turn one on to clean up transcripts.</p>
+            <MenuNote>No actions are enabled. Turn one on to clean up transcripts.</MenuNote>
             <MenuItem
               onSelect={() => {
                 close();
@@ -75,9 +72,9 @@ export function ActionSelector({ variant }: Readonly<{ variant?: SelectorVariant
             })}
             {isBlocked ? (
               <>
-                <p className={cn(noteCls, "text-warning-ink")}>
+                <MenuNote warning>
                   {setupProblem} Until then, your text is kept as dictated.
-                </p>
+                </MenuNote>
                 <MenuItem
                   onSelect={() => {
                     close();
@@ -88,7 +85,7 @@ export function ActionSelector({ variant }: Readonly<{ variant?: SelectorVariant
                 </MenuItem>
               </>
             ) : (
-              <p className={noteCls}>Actions run in the order you select them.</p>
+              <MenuNote>Actions run in the order you select them.</MenuNote>
             )}
           </>
         )

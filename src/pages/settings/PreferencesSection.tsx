@@ -15,10 +15,11 @@ import {
   getLanguageStatus,
   hasLanguage,
 } from "../../lib/languages";
+import { DEFAULT_SHORTCUT, keyboardEventToShortcut } from "../../lib/shortcut";
+import { describeReplacedTone, getSelectableTones, getToneLabel } from "../../lib/tones";
 import { cn } from "../../lib/utils";
-import { DEFAULT_SHORTCUT, keyboardEventToShortcut } from "../../services/shortcutService";
 import { useSettingsStore } from "../../stores/settingsStore";
-import { TONE_OPTIONS, type ToneMode } from "../../types/tone";
+import { useShortcutStore } from "../../stores/shortcutStore";
 import { LanguagesGroup } from "./LanguagesGroup";
 import { useFlash } from "./useFlash";
 
@@ -43,11 +44,7 @@ export function PreferencesSection() {
 function DefaultsGroup() {
   // next-themes holds the theme in effect; the store keeps a copy for export
   const { theme, setTheme: setNextTheme } = useTheme();
-  const defaultToneMode = useSettingsStore((s) => s.defaultToneMode);
-  const setDefaultToneMode = useSettingsStore((s) => s.setDefaultToneMode);
   const setTheme = useSettingsStore((s) => s.setTheme);
-
-  const [toneSaved, flashTone] = useFlash();
 
   const currentTheme = THEMES.find((t) => t.value === theme)?.value ?? "system";
 
@@ -65,23 +62,7 @@ function DefaultsGroup() {
         />
       </SettingsRow>
       <DefaultLanguageRow />
-      <SettingsRow label="Default tone" saved={toneSaved}>
-        <Select
-          aria-label="Default tone"
-          className="w-44"
-          value={defaultToneMode}
-          onChange={(e) => {
-            setDefaultToneMode(e.target.value as ToneMode);
-            flashTone();
-          }}
-        >
-          {TONE_OPTIONS.map((t) => (
-            <option key={t.value} value={t.value}>
-              {t.label}
-            </option>
-          ))}
-        </Select>
-      </SettingsRow>
+      <DefaultToneRow />
     </SettingsGroup>
   );
 }
@@ -152,11 +133,59 @@ function DefaultLanguageRow() {
   );
 }
 
+function DefaultToneRow() {
+  const defaultToneMode = useSettingsStore((s) => s.defaultToneMode);
+  const setDefaultToneMode = useSettingsStore((s) => s.setDefaultToneMode);
+  const tones = useSettingsStore((s) => s.tones);
+  const [saved, flashSaved] = useFlash();
+
+  // Turning a tone off never changes the default behind the user's back
+  const replaced = describeReplacedTone(defaultToneMode, tones, "default");
+
+  return (
+    <SettingsRow
+      label="Default tone"
+      saved={saved}
+      below={
+        replaced && (
+          <p role="alert" className="text-label text-warning-ink [overflow-wrap:anywhere]">
+            {replaced}
+          </p>
+        )
+      }
+    >
+      <Select
+        aria-label="Default tone"
+        className="w-44"
+        value={defaultToneMode}
+        onChange={(e) => {
+          setDefaultToneMode(e.target.value);
+          flashSaved();
+        }}
+      >
+        {replaced && (
+          <option value={defaultToneMode} disabled>
+            {tones.some((t) => t.id === defaultToneMode)
+              ? getToneLabel(defaultToneMode, tones)
+              : "Deleted tone"}
+          </option>
+        )}
+        {getSelectableTones(tones).map((t) => (
+          <option key={t.id} value={t.id}>
+            {t.name}
+          </option>
+        ))}
+      </Select>
+    </SettingsRow>
+  );
+}
+
 // ─── Shortcut ───
 
 function ShortcutGroup() {
   const dictationShortcut = useSettingsStore((s) => s.dictationShortcut);
   const setDictationShortcut = useSettingsStore((s) => s.setDictationShortcut);
+  const problem = useShortcutStore((s) => s.problem);
   const [capturing, setCapturing] = useState(false);
   const [captured, setCaptured] = useState<string | null>(null);
   const [saved, flashSaved] = useFlash();
@@ -198,11 +227,26 @@ function ShortcutGroup() {
   }, [capturing]);
 
   let help = "Trigger background dictation from any app";
-  if (capturing) help = captured ? "Save it or press a different one" : "Press your shortcut…";
+  if (capturing) {
+    help = captured
+      ? "Save it or press a different one"
+      : "Press a function key or a key together with a modifier";
+  }
 
   return (
     <SettingsGroup title="Shortcut">
-      <SettingsRow label="Dictation shortcut" help={help} saved={saved}>
+      <SettingsRow
+        label="Dictation shortcut"
+        help={help}
+        saved={saved && problem === null}
+        below={
+          problem && (
+            <p role="alert" className="text-label text-warning-ink [overflow-wrap:anywhere]">
+              {problem}
+            </p>
+          )
+        }
+      >
         {capturing ? (
           <>
             {captured && <Keys shortcut={captured} />}
@@ -401,7 +445,7 @@ function TextGroup() {
     <SettingsGroup title="Clipboard and history">
       <SwitchRow
         label="Keep transcription in clipboard"
-        help="Keep dictated text in your clipboard so you can paste it manually if needed"
+        help="When off, the text you copied before is put back after pasting. Dictated text stays if pasting fails or there was no text to put back."
         checked={keepInClipboard}
         onChange={setKeepInClipboard}
       />

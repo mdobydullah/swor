@@ -131,6 +131,32 @@ function MenuPanel({
   );
 }
 
+/** Explains the choices above or below it. */
+export function MenuNote({
+  warning = false,
+  children,
+}: Readonly<{ warning?: boolean; children: ReactNode }>) {
+  return (
+    <p
+      className={cn(
+        "max-w-[240px] px-2 py-1.5 text-label [overflow-wrap:anywhere]",
+        warning ? "text-warning-ink" : "text-ink-3"
+      )}
+    >
+      {children}
+    </p>
+  );
+}
+
+/** Stays in view while the choices above it scroll. */
+export function MenuFooter({ children }: Readonly<{ children: ReactNode }>) {
+  return (
+    <div className="sticky -bottom-1 -mx-1 -mb-1 mt-1 border-t border-line bg-raised p-1">
+      {children}
+    </div>
+  );
+}
+
 interface MenuItemProps {
   onSelect: () => void;
   icon?: ReactNode;

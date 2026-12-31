@@ -5,6 +5,7 @@ type SettingsSection =
   | "transcription"
   | "intelligence"
   | "actions"
+  | "tones"
   | "data"
   | "system"
   | "about";

@@ -1,6 +1,6 @@
 import { create } from "zustand";
 import type { SavedLanguage } from "../lib/languages";
-import type { ToneMode } from "../types/tone";
+import type { Tone } from "../types/tone";
 
 export interface TranscriptSession {
   id: string;
@@ -9,7 +9,10 @@ export interface TranscriptSession {
   language: string;
   /** Set for custom languages, whose name is lost once the user removes them. */
   languageName?: string;
-  toneMode: ToneMode;
+  /** The id of the tone. */
+  toneMode: string;
+  /** Kept because the tone can be deleted. Missing from transcripts saved before tones could be. */
+  toneName?: string;
   rawText: string;
   cleanText: string;
   /** Why audio is missing from `rawText`: the first failure. Never saved to History. */
@@ -19,15 +22,12 @@ export interface TranscriptSession {
 interface TranscriptStore {
   sessions: TranscriptSession[];
   currentId: string | null;
-  interimText: string;
-  startSession: (id: string, language: SavedLanguage, toneMode: ToneMode) => void;
+  startSession: (id: string, language: SavedLanguage, tone: Tone) => void;
   appendFinalText: (text: string) => void;
   setTranscriptionFailure: (id: string, reason: string) => void;
-  setInterimText: (text: string) => void;
-  clearInterim: () => void;
   finalizeSession: (durationSeconds: number) => void;
   setCleanText: (id: string, cleanText: string) => void;
-  setToneMode: (id: string, toneMode: ToneMode) => void;
+  setTone: (id: string, tone: Tone) => void;
   getSession: (id: string) => TranscriptSession | undefined;
   cancelSession: (id: string) => void;
 }
@@ -35,23 +35,22 @@ interface TranscriptStore {
 export const useTranscriptStore = create<TranscriptStore>()((set, get) => ({
   sessions: [],
   currentId: null,
-  interimText: "",
 
-  startSession: (id, language, toneMode) => {
+  startSession: (id, language, tone) => {
     const session: TranscriptSession = {
       id,
       createdAt: new Date().toISOString(),
       durationSeconds: 0,
       language: language.code,
       languageName: language.name,
-      toneMode,
+      toneMode: tone.id,
+      toneName: tone.name,
       rawText: "",
       cleanText: "",
     };
     set((state) => ({
       sessions: [...state.sessions, session],
       currentId: id,
-      interimText: "",
     }));
   },
 
@@ -78,10 +77,6 @@ export const useTranscriptStore = create<TranscriptStore>()((set, get) => ({
     }));
   },
 
-  setInterimText: (text) => set({ interimText: text }),
-
-  clearInterim: () => set({ interimText: "" }),
-
   finalizeSession: (durationSeconds) => {
     const { currentId } = get();
     if (!currentId) return;
@@ -96,9 +91,11 @@ export const useTranscriptStore = create<TranscriptStore>()((set, get) => ({
     }));
   },
 
-  setToneMode: (id, toneMode) => {
+  setTone: (id, tone) => {
     set((state) => ({
-      sessions: state.sessions.map((s) => (s.id === id ? { ...s, toneMode } : s)),
+      sessions: state.sessions.map((s) =>
+        s.id === id ? { ...s, toneMode: tone.id, toneName: tone.name } : s
+      ),
     }));
   },
 
@@ -108,7 +105,6 @@ export const useTranscriptStore = create<TranscriptStore>()((set, get) => ({
     set((state) => ({
       sessions: state.sessions.filter((s) => s.id !== id),
       currentId: state.currentId === id ? null : state.currentId,
-      interimText: "",
     }));
   },
 }));

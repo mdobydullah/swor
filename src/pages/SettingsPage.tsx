@@ -4,6 +4,7 @@ import {
   type LucideIcon,
   Mic,
   Monitor,
+  PenLine,
   SlidersHorizontal,
   Sparkles,
   X,
@@ -21,6 +22,7 @@ import { DataSection } from "./settings/DataSection";
 import { IntelligenceSection } from "./settings/IntelligenceSection";
 import { PreferencesSection } from "./settings/PreferencesSection";
 import { SystemSection } from "./settings/SystemSection";
+import { TonesSection } from "./settings/TonesSection";
 import { TranscriptionSection } from "./settings/TranscriptionSection";
 
 type SettingsSection = ReturnType<typeof useSettingsModalStore.getState>["section"];
@@ -65,6 +67,14 @@ const SECTION_GROUPS: SectionItem[][] = [
       description:
         "Actions are prompts that run on your transcript after recording. Turn one on here to be able to select it when you record.",
       content: <ActionsSection />,
+    },
+    {
+      id: "tones",
+      label: "Tones",
+      icon: PenLine,
+      description:
+        "An action is a prompt that runs on your transcript. A tone is the writing style the action applies. Turn a tone on here to be able to select it when you record. “No tone” is always there and keeps your own style. To skip AI entirely, turn your actions off.",
+      content: <TonesSection />,
     },
   ],
   [

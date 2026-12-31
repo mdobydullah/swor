@@ -15,13 +15,14 @@ import {
   formatWordCount,
 } from "../lib/formatters";
 import { AUTO, getLanguage } from "../lib/languages";
+import { getToneLabel } from "../lib/tones";
 import {
   clearAllTranscripts,
   deleteTranscript,
   getTranscripts,
   searchTranscripts,
 } from "../services/storageService";
-import { getToneLabel } from "../types/tone";
+import { useSettingsStore } from "../stores/settingsStore";
 import type { Transcript } from "../types/transcript";
 
 /** The language, unless it was left to the engine. */
@@ -43,6 +44,7 @@ function groupByDay(transcripts: Transcript[]): { day: string; items: Transcript
 
 export function HistoryPage() {
   const navigate = useNavigate();
+  const tones = useSettingsStore((s) => s.tones);
 
   const [transcripts, setTranscripts] = useState<Transcript[]>([]);
   // Only the first load shows placeholders; later refreshes swap the list in place
@@ -193,7 +195,7 @@ export function HistoryPage() {
                               formatShortDuration(t.durationSeconds),
                               formatWordCount(countWords(text)),
                               ...getSpokenLanguage(t),
-                              getToneLabel(t.toneMode),
+                              getToneLabel(t.toneMode, tones, t.toneName),
                             ].join(" · ")}
                           </span>
                         </button>
