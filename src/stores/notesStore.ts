@@ -187,10 +187,11 @@ export const useNotesStore = create<NotesStore>()(
         const note = get().notes.find((n) => n.id === id);
         if (!note) return;
         const updated = { ...note, ...updates, updatedAt: new Date().toISOString() };
-        await persistNote(updated);
+        // Before saving, so another update in the meantime builds on this one
         set({
           notes: get().notes.map((n) => (n.id === id ? updated : n)),
         });
+        await persistNote(updated);
       },
 
       deleteNote: async (id: string) => {

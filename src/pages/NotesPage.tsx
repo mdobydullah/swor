@@ -336,6 +336,16 @@ function NewFolderInput({ onSubmit, onCancel }: NewFolderInputProps) {
 
 // ─── Note editor ───
 
+type NoteUpdates = { title?: string; content?: string };
+
+interface PendingSave {
+  noteId: string;
+  updates: NoteUpdates;
+  timer: ReturnType<typeof setTimeout>;
+}
+
+const SAVE_DELAY_MS = 400;
+
 interface NoteEditorProps {
   readonly noteId: string;
 }
@@ -346,7 +356,8 @@ function NoteEditor({ noteId }: NoteEditorProps) {
   const openSettings = useSettingsModalStore((s) => s.setOpen);
   const [title, setTitle] = useState(note?.title ?? "");
   const [content, setContent] = useState(note?.content ?? "");
-  const debounceRef = useRef<ReturnType<typeof setTimeout>>(undefined);
+  /** What is typed but not saved yet, with the note it belongs to. */
+  const pendingRef = useRef<PendingSave | null>(null);
   const contentValueRef = useRef(content);
   contentValueRef.current = content;
 
@@ -360,15 +371,31 @@ function NoteEditor({ noteId }: NoteEditorProps) {
     }
   }, [openedId]);
 
+  const saveNow = useCallback(() => {
+    const pending = pendingRef.current;
+    if (!pending) return;
+    pendingRef.current = null;
+    clearTimeout(pending.timer);
+    void updateNote(pending.noteId, pending.updates);
+  }, [updateNote]);
+
+  // Title and text are saved together, so editing one never drops the other
   const debouncedSave = useCallback(
-    (updates: { title?: string; content?: string }) => {
-      if (debounceRef.current) clearTimeout(debounceRef.current);
-      debounceRef.current = setTimeout(() => {
-        void updateNote(noteId, updates);
-      }, 400);
+    (updates: NoteUpdates) => {
+      const pending = pendingRef.current;
+      clearTimeout(pending?.timer);
+      pendingRef.current = {
+        noteId,
+        updates: { ...pending?.updates, ...updates },
+        timer: setTimeout(saveNow, SAVE_DELAY_MS),
+      };
     },
-    [noteId, updateNote]
+    [noteId, saveNow]
   );
+
+  // Another note opens or the editor closes
+  // biome-ignore lint/correctness/useExhaustiveDependencies: noteId is what triggers it
+  useEffect(() => saveNow, [noteId, saveNow]);
 
   const handleVoiceText = useCallback(
     (text: string) => {
@@ -376,8 +403,9 @@ function NoteEditor({ noteId }: NoteEditorProps) {
       const newContent = cur + (cur ? " " : "") + text;
       setContent(newContent);
       debouncedSave({ content: newContent });
+      saveNow();
     },
-    [debouncedSave]
+    [debouncedSave, saveNow]
   );
 
   const { toggleRecording, isRecording, error, notice, engine, setupProblem } =
@@ -398,6 +426,7 @@ function NoteEditor({ noteId }: NoteEditorProps) {
             setTitle(e.target.value);
             debouncedSave({ title: e.target.value });
           }}
+          onBlur={saveNow}
         />
         <p className="text-label tabular-nums text-ink-3">
           Edited {formatDateTime(note.updatedAt)}
@@ -415,6 +444,7 @@ function NoteEditor({ noteId }: NoteEditorProps) {
             setContent(e.target.value);
             debouncedSave({ content: e.target.value });
           }}
+          onBlur={saveNow}
         />
       </div>
 
