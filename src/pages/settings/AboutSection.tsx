@@ -4,6 +4,9 @@ import { SettingsGroup, SettingsRow } from "../../components/ui/SettingsGroup";
 import { getAppVersion } from "../../services/appService";
 import { ExternalLink } from "./ExternalLink";
 
+const DATA_HELP =
+  "API keys, notes and history are stored on this device. Audio is sent only to the transcription provider you choose. Text is sent only to the one you choose for Intelligence. On-device transcription sends no audio.";
+
 export function AboutSection() {
   const version = useQuery({
     queryKey: ["app-version"],
@@ -31,13 +34,10 @@ export function AboutSection() {
           </span>
         </SettingsRow>
         <SettingsRow
-          label="Free to use"
+          label="Free and open source"
           help="Works with your own API keys. On-device transcription needs none."
         />
-        <SettingsRow
-          label="Your data"
-          help="API keys, notes and history are stored on this device. Audio is sent only to the transcription provider you choose. Text is sent only to the one you choose for Intelligence. On-device transcription sends no audio."
-        />
+        <SettingsRow label="Your data" help={DATA_HELP} />
         <SettingsRow
           label="On-device speech engine"
           help="TinyASR, open source under the Apache 2.0 license"

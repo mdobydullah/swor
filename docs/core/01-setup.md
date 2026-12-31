@@ -8,7 +8,7 @@
 | Rust | 1.88 or later | [rustup.rs](https://rustup.rs) |
 | Platform tools | Xcode Command Line Tools on macOS | [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/) for every platform |
 
-The locked dependencies set the Rust version: `time` needs 1.88.
+The locked dependencies set the Rust version: `time`, `image` and `cookie_store` need 1.88. `rust-version` in `src-tauri/Cargo.toml` says the same.
 
 Verify your environment:
 
@@ -61,7 +61,7 @@ Keys are optional and entered in Settings, never in `.env` files or source code:
 |----------|----------|-----------|
 | Groq | Transcription and AI cleanup | [console.groq.com](https://console.groq.com) |
 | OpenAI | Transcription and AI cleanup | [platform.openai.com](https://platform.openai.com/api-keys) |
-| Custom endpoint | Any OpenAI-compatible API. Ollama works for cleanup only | Depends on the server |
+| Custom endpoint | Any OpenAI-compatible API. Ollama works for AI cleanup only | Depends on the server |
 
 Keys are stored unencrypted in `settings.json` in the app data folder:
 

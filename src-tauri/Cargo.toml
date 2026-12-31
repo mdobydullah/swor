@@ -6,7 +6,7 @@ authors = ["Md Obydullah"]
 license = "MIT"
 repository = "https://github.com/mdobydullah/swor"
 edition = "2021"
-rust-version = "1.85"
+rust-version = "1.88"
 
 [lib]
 name = "swor_lib"
