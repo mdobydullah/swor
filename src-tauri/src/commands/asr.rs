@@ -62,6 +62,9 @@ const LANGUAGE_HEADER: &str = "x-asr-language";
 /// Comma-separated codes `auto` may choose from: the user's languages. Any other
 /// candidate would only add wrong guesses.
 const CANDIDATES_HEADER: &str = "x-asr-candidates";
+/// The user's dictionary terms: a JSON array with everything but ASCII escaped, as headers can't
+/// hold it.
+const TERMS_HEADER: &str = "x-asr-terms";
 const PROGRESS_EVENT: &str = "asr-download-progress";
 const PROGRESS_INTERVAL: Duration = Duration::from_millis(100);
 
@@ -123,6 +126,13 @@ fn decode_pcm(bytes: &[u8]) -> Result<Vec<f32>, String> {
         // A stray NaN would spread through the whole decode
         .map(|s| if s.is_finite() { s } else { 0.0 })
         .collect())
+}
+
+/// A hint must never stand in the way of a transcription, so an unreadable one is no hint.
+fn parse_terms(header: Option<&str>) -> Vec<String> {
+    header
+        .and_then(|json| serde_json::from_str(json).ok())
+        .unwrap_or_default()
 }
 
 /// `join` marks a word written without a space before it.
@@ -246,6 +256,7 @@ enum Job {
         pcm: Vec<f32>,
         language: String,
         candidates: Vec<String>,
+        terms: Vec<String>,
         reply: Sender<Result<AsrTranscript, String>>,
     },
     /// Runs on the worker so no transcription can reload the pack between
@@ -307,9 +318,10 @@ fn run_worker(jobs: mpsc::Receiver<Job>) {
                 pcm,
                 language,
                 candidates,
+                terms,
                 reply,
             } => {
-                let result = engine.transcribe(&dir, &pcm, &language, &candidates);
+                let result = engine.transcribe(&dir, &pcm, &language, &candidates, &terms);
                 let _ = reply.blocking_send(result);
             }
             Job::Delete { dir, pack, reply } => {
@@ -332,6 +344,7 @@ impl Engine {
         pcm: &[f32],
         requested: &str,
         candidates: &[String],
+        terms: &[String],
     ) -> Result<AsrTranscript, String> {
         let installed = installed_packs(dir);
 
@@ -362,6 +375,10 @@ impl Engine {
         let models = self.models(dir, find_pack(pack_id)?)?;
         let mut transcription = tinyasr::Transcription::new(models, spoken, tinyasr::DEFAULT_BEAM)
             .map_err(|e| format!("On-device transcription failed: {e}"))?;
+        // Makes the decoder prefer these where they fit the sound. Scores for complete phrases
+        // only, so an empty or unknown one changes nothing
+        let terms: Vec<&str> = terms.iter().map(String::as_str).collect();
+        transcription.set_context_phrases(&terms, tinyasr::DEFAULT_CONTEXT_SCORE);
         transcription.push(pcm);
         transcription.finish();
         let words: Vec<tinyasr::Word> = transcription.flatten().collect();
@@ -681,7 +698,8 @@ fn header<'a>(request: &'a Request<'_>, name: &str) -> Result<Option<&'a str>, S
 }
 
 /// Transcribe raw little-endian f32 PCM (16 kHz mono) sent as the request body, in the
-/// language of `x-asr-language`. For `auto`, in one of those in `x-asr-candidates`.
+/// language of `x-asr-language`. For `auto`, in one of those in `x-asr-candidates`. Words in
+/// `x-asr-terms` are more likely to be recognised.
 #[command]
 pub async fn asr_transcribe(app: AppHandle, request: Request<'_>) -> Result<AsrTranscript, String> {
     let pcm = decode_pcm(&body_bytes(request.body())?)?;
@@ -691,6 +709,7 @@ pub async fn asr_transcribe(app: AppHandle, request: Request<'_>) -> Result<AsrT
             .unwrap_or("")
             .split(','),
     );
+    let terms = parse_terms(header(&request, TERMS_HEADER)?);
 
     if pcm.len() < MIN_SAMPLES {
         return Ok(AsrTranscript::empty(&language));
@@ -702,6 +721,7 @@ pub async fn asr_transcribe(app: AppHandle, request: Request<'_>) -> Result<AsrT
         pcm,
         language,
         candidates,
+        terms,
         reply,
     })
     .await
@@ -734,6 +754,17 @@ mod tests {
     #[test]
     fn rejects_partial_samples() {
         assert!(decode_pcm(&[0; 5]).is_err());
+    }
+
+    #[test]
+    fn reads_terms() {
+        assert_eq!(
+            parse_terms(Some(r#"["Swor","\u09b8\u09cd\u09ac\u09b0"]"#)),
+            ["Swor", "স্বর"]
+        );
+        for unusable in [None, Some(""), Some("[]"), Some("Swor"), Some("[1]")] {
+            assert!(parse_terms(unusable).is_empty());
+        }
     }
 
     #[test]
@@ -893,7 +924,7 @@ mod tests {
         let candidates = normalize_candidates(["en", "bn"]);
         let transcribe_error = |language: &str| {
             Engine::default()
-                .transcribe(&dir, &[0.0; MIN_SAMPLES], language, &candidates)
+                .transcribe(&dir, &[0.0; MIN_SAMPLES], language, &candidates, &[])
                 .map(|_| ())
         };
 
@@ -948,6 +979,7 @@ mod tests {
     /// `SWOR_ASR_MODELS_DIR=<dir with unpacked models> SWOR_ASR_PCM=<16 kHz mono f32le file>
     /// SWOR_ASR_LANG=en cargo test --lib -- --ignored transcribes_real_audio --nocapture`.
     /// With `SWOR_ASR_LANG=auto`, `SWOR_ASR_CANDIDATES=en,bn` sets what it chooses from.
+    /// `SWOR_ASR_TERMS=Tauri,Zustand` are dictionary terms.
     #[test]
     #[ignore = "needs downloaded models and an audio file"]
     fn transcribes_real_audio() -> Result<(), String> {
@@ -957,10 +989,12 @@ mod tests {
         let language = var("SWOR_ASR_LANG").unwrap_or_else(|_| AUTO.into());
         let candidates = var("SWOR_ASR_CANDIDATES").unwrap_or_else(|_| "en,bn".into());
         let candidates = normalize_candidates(candidates.split(','));
+        let terms = var("SWOR_ASR_TERMS").unwrap_or_default();
+        let terms: Vec<String> = terms.split(',').map(String::from).collect();
 
         let started = Instant::now();
-        let result =
-            Engine::default().transcribe(&dir, &decode_pcm(&bytes)?, &language, &candidates)?;
+        let pcm = decode_pcm(&bytes)?;
+        let result = Engine::default().transcribe(&dir, &pcm, &language, &candidates, &terms)?;
         println!(
             "[{}] {} ({:?})",
             result.language,
@@ -1002,7 +1036,7 @@ mod tests {
     #[test]
     fn transcribing_without_models_is_an_error() {
         let dir = Path::new("/nonexistent/swor-models");
-        let result = Engine::default().transcribe(dir, &[0.0; MIN_SAMPLES], "bn", &[]);
+        let result = Engine::default().transcribe(dir, &[0.0; MIN_SAMPLES], "bn", &[], &[]);
         assert!(result.is_err_and(|e| e.contains("for \"bn\"")));
     }
 }

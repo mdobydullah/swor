@@ -191,21 +191,35 @@ async function decodeToPcm(blob: Blob): Promise<Float32Array> {
 
 // ─── Transcription ───
 
+/** JSON for a header, which only takes ASCII. */
+function toAsciiJson(value: unknown): string {
+  return JSON.stringify(value).replace(
+    /[^\x20-\x7e]/g,
+    (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, "0")}`
+  );
+}
+
 /**
  * Transcribe a standalone recorder blob on this device. `language` is a code or "auto", which
- * picks one of `candidates`: those without an installed model are ignored.
+ * picks one of `candidates`: those without an installed model are ignored. The model prefers
+ * `terms` where they fit what it hears.
  */
 export async function transcribeLocal(
   blob: Blob,
   language: string,
-  candidates: readonly string[]
+  candidates: readonly string[],
+  terms: readonly string[]
 ): Promise<string> {
   const response = await runCommand(async () => {
     const pcm = await decodeToPcm(blob);
     if (pcm.length === 0) return { text: "", language };
     const bytes = new Uint8Array(pcm.buffer, pcm.byteOffset, pcm.byteLength);
     return invoke("asr_transcribe", bytes, {
-      headers: { "x-asr-language": language, "x-asr-candidates": candidates.join(",") },
+      headers: {
+        "x-asr-language": language,
+        "x-asr-candidates": candidates.join(","),
+        ...(terms.length > 0 && { "x-asr-terms": toAsciiJson(terms) }),
+      },
     });
   });
   return parseResponse(transcriptionSchema, response).text.trim();

@@ -6,6 +6,7 @@ type SettingsSection =
   | "intelligence"
   | "actions"
   | "tones"
+  | "dictionary"
   | "data"
   | "system"
   | "about";

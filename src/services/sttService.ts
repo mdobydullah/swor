@@ -3,8 +3,16 @@ import {
   describeApiError,
   describeConnectionError,
   describeTimeoutError,
+  isHintRefused,
 } from "../lib/apiError";
 import { CONNECT_TIMEOUT_MS, TRANSCRIPTION_TIMEOUT_MS } from "../lib/constants";
+import {
+  type Dictionary,
+  applyReplacements,
+  getHintTerms,
+  getLocalHintTerms,
+  isHintEcho,
+} from "../lib/dictionary";
 import { RequestTimeoutError, toDevProxyUrl, withTimeout } from "../lib/http";
 import {
   type LocalPack,
@@ -23,6 +31,7 @@ import {
 } from "../lib/providerSetup";
 import { isWhisperHallucination } from "../lib/whisperHallucinations";
 import type { HostedProvider, Provider, TranscriptionProvider } from "../stores/settingsStore";
+import type { Replacement } from "../types/dictionary";
 import type { AudioChunk } from "./audioRecorderService";
 import { checkLocalSttReady, listLocalModels, transcribeLocal } from "./localSttService";
 
@@ -44,6 +53,7 @@ export interface STTConfig {
   language: string;
   /** The user's languages: what on-device "auto" chooses from. */
   languages: readonly SavedLanguage[];
+  dictionary: Dictionary;
 }
 
 /** Minimal settings shape needed to build an STTConfig. */
@@ -56,12 +66,18 @@ interface STTSettings {
   customTranscriptionApiKey: string;
   customTranscriptionModel: string;
   languages: readonly SavedLanguage[];
+  dictionaryTerms: readonly string[];
+  dictionaryReplacements: readonly Replacement[];
 }
 
 /** Build an STTConfig from persisted settings + the current recording language. */
 export function getSTTConfig(settings: STTSettings, language: string): STTConfig {
   const { transcriptionProvider: provider, transcriptionModels, languages } = settings;
-  const common = { provider, endpoint: "", language, languages };
+  const dictionary = {
+    terms: settings.dictionaryTerms,
+    replacements: settings.dictionaryReplacements,
+  };
+  const common = { provider, endpoint: "", language, languages, dictionary };
   switch (provider) {
     case "local":
       return { ...common, apiKey: "", model: "" };
@@ -140,6 +156,12 @@ export async function checkBackgroundSTTReady(config: STTConfig): Promise<void> 
 /** A failure that may be gone on the next try: no connection, a timeout, a limit or a server error. */
 class RetryableError extends Error {}
 
+/** The server broke, possibly over the hint: Groq's sometimes does. */
+class ServerError extends RetryableError {}
+
+/** The server doesn't take a hint, so the same request may work without one. */
+class HintRefusedError extends Error {}
+
 const RETRY_DELAY_MS = 2_000;
 
 /** `connectTimeout` is an option of the Tauri plugin. Browsers ignore it. */
@@ -164,9 +186,11 @@ async function getTransportFetch(): Promise<SimpleFetch> {
 async function doTranscribe(
   chunk: Blob,
   { provider, baseUrl, apiKey, model }: ProviderConnection,
-  language: string
+  language: string,
+  hint: string
 ): Promise<string> {
-  const target: ApiTarget = { provider, model, feature: "transcription", secrets: [apiKey] };
+  const secrets = [apiKey, hint];
+  const target: ApiTarget = { provider, model, feature: "transcription", secrets };
 
   // Tauri plugin-http requires a File (not raw Blob) for multipart uploads:
   // convert to bytes first so the Rust layer serializes the body correctly.
@@ -179,6 +203,7 @@ async function doTranscribe(
   formData.append("model", model);
   const languageParam = getLanguageParam(language);
   if (languageParam) formData.append("language", languageParam);
+  if (hint) formData.append("prompt", hint);
   formData.append("response_format", "text");
 
   const headers: Record<string, string> = {};
@@ -210,19 +235,45 @@ async function doTranscribe(
 
   if (ok) return body.trim();
   const reason = describeApiError(status, body, target);
-  throw status === 429 || status >= 500 ? new RetryableError(reason) : new Error(reason);
+  if (hint && isHintRefused(status, body)) throw new HintRefusedError(reason);
+  if (status >= 500) throw new ServerError(reason);
+  throw status === 429 ? new RetryableError(reason) : new Error(reason);
+}
+
+/** Models that turned out not to take a hint, until the app restarts. */
+const withoutHint = new Set<string>();
+
+/** The dictionary terms a transcription request to this model takes along. */
+export function getRequestHintTerms(
+  provider: TranscriptionProvider,
+  model: string,
+  terms: readonly string[]
+): string[] {
+  if (provider === "local") return getLocalHintTerms(terms);
+  // Documented to refuse a `prompt`
+  return /diarize/i.test(model) ? [] : getHintTerms(terms);
 }
 
 /**
- * Transcribe a single audio chunk.
+ * Transcribe a single audio chunk and apply the user's replacements, whatever the engine.
  * - Runs in the Rust backend if provider is "local" (no API key, endpoint or retry).
  * - Throws without sending anything if the provider is not set up.
  * - Retries once after 2 s if that can help. This is the only place that retries.
  * - Throws an Error with a user-facing message on failure.
  */
 export async function transcribeChunk(chunk: AudioChunk, config: STTConfig): Promise<string> {
-  const { provider, language } = config;
-  if (provider === "local") return transcribeLocal(chunk.blob, language, getCandidates(config));
+  return applyReplacements(await transcribe(chunk, config), config.dictionary.replacements);
+}
+
+async function transcribe(chunk: AudioChunk, config: STTConfig): Promise<string> {
+  const { provider, language, dictionary } = config;
+  // Models repeat a hint when there is nothing to hear
+  const hintTerms = chunk.hasSound
+    ? getRequestHintTerms(provider, config.model, dictionary.terms)
+    : [];
+  if (provider === "local") {
+    return transcribeLocal(chunk.blob, language, getCandidates(config), hintTerms);
+  }
 
   const setup = resolveTranscription(provider, config);
   if (!setup.ready) {
@@ -230,13 +281,22 @@ export async function transcribeChunk(chunk: AudioChunk, config: STTConfig): Pro
   }
   const { connection } = setup;
 
-  const text = await doTranscribe(chunk.blob, connection, language).catch(async (err: unknown) => {
+  const { baseUrl, model } = connection;
+  const modelKey = JSON.stringify([provider, baseUrl, model]);
+  const hint = withoutHint.has(modelKey) ? "" : hintTerms.join(", ");
+
+  const send = (withHint: string) => doTranscribe(chunk.blob, connection, language, withHint);
+  const text = await send(hint).catch(async (err: unknown) => {
+    if (err instanceof HintRefusedError) {
+      withoutHint.add(modelKey);
+      return send("");
+    }
     if (!(err instanceof RetryableError)) throw err;
     await new Promise<void>((resolve) => setTimeout(resolve, RETRY_DELAY_MS));
-    return doTranscribe(chunk.blob, connection, language);
+    return send(err instanceof ServerError ? "" : hint);
   });
 
   const isInvented =
-    !chunk.hasSound && /whisper/i.test(connection.model) && isWhisperHallucination(text, language);
-  return isInvented ? "" : text;
+    !chunk.hasSound && /whisper/i.test(model) && isWhisperHallucination(text, language);
+  return isInvented || (hint !== "" && isHintEcho(text, hintTerms)) ? "" : text;
 }

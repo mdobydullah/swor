@@ -15,7 +15,8 @@ interface RowText {
 
 interface EditableItem {
   id: string;
-  enabled: boolean;
+  /** Only with `onEnabledChange`. */
+  enabled?: boolean;
 }
 
 interface EditableListProps<T extends EditableItem> {
@@ -25,12 +26,14 @@ interface EditableListProps<T extends EditableItem> {
   describe: (item: T) => RowText;
   isExpanded: (item: T) => boolean;
   onToggleExpand: (item: T) => void;
-  onReorder: (items: T[]) => void;
-  onEnabledChange: (item: T, enabled: boolean) => void;
+  /** Without it the order is fixed. */
+  onReorder?: (items: T[]) => void;
+  /** Without it items can't be switched off. */
+  onEnabledChange?: (item: T, enabled: boolean) => void;
   renderEditor: (item: T) => ReactNode;
 }
 
-/** A list the user orders, switches and edits in place, such as actions and tones. */
+/** A list the user edits in place, such as actions, tones and replacements. */
 export function EditableList<T extends EditableItem>({
   ref,
   label,
@@ -47,10 +50,10 @@ export function EditableList<T extends EditableItem>({
   const [announcement, setAnnouncement] = useState("");
   const baseId = useId();
 
-  function move(index: number, direction: MoveDirection) {
+  function move(index: number, direction: MoveDirection, reorder: (items: T[]) => void) {
     const target = index + direction;
     flushSync(() => {
-      onReorder(moveItem(items, index, direction));
+      reorder(moveItem(items, index, direction));
       setAnnouncement(`${describe(items[index]).name} moved to ${target + 1} of ${items.length}`);
     });
     focusMoveButton(listRef.current?.children[target], direction);
@@ -70,12 +73,14 @@ export function EditableList<T extends EditableItem>({
           return (
             <li key={item.id}>
               <div className="flex items-center gap-2 py-2 pr-3.5 pl-2">
-                <MoveButtons
-                  name={name}
-                  index={index}
-                  count={items.length}
-                  onMove={(direction) => move(index, direction)}
-                />
+                {onReorder && (
+                  <MoveButtons
+                    name={name}
+                    index={index}
+                    count={items.length}
+                    onMove={(direction) => move(index, direction, onReorder)}
+                  />
+                )}
 
                 <button
                   type="button"
@@ -104,11 +109,13 @@ export function EditableList<T extends EditableItem>({
                   />
                 </button>
 
-                <Switch
-                  label={`Enable ${name}`}
-                  checked={item.enabled}
-                  onChange={(enabled) => onEnabledChange(item, enabled)}
-                />
+                {onEnabledChange && (
+                  <Switch
+                    label={`Enable ${name}`}
+                    checked={item.enabled ?? false}
+                    onChange={(enabled) => onEnabledChange(item, enabled)}
+                  />
+                )}
               </div>
 
               {expanded && <div id={editorId}>{renderEditor(item)}</div>}

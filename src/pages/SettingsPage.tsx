@@ -1,4 +1,5 @@
 import {
+  BookA,
   HardDrive,
   Info,
   type LucideIcon,
@@ -19,6 +20,7 @@ import { useSettingsModalStore } from "../stores/settingsModalStore";
 import { AboutSection } from "./settings/AboutSection";
 import { ActionsSection } from "./settings/ActionsSection";
 import { DataSection } from "./settings/DataSection";
+import { DictionarySection } from "./settings/DictionarySection";
 import { IntelligenceSection } from "./settings/IntelligenceSection";
 import { PreferencesSection } from "./settings/PreferencesSection";
 import { SystemSection } from "./settings/SystemSection";
@@ -75,6 +77,13 @@ const SECTION_GROUPS: SectionItem[][] = [
       description:
         "An action is a prompt that runs on your transcript. A tone is the writing style the action applies. Turn a tone on here to be able to select it when you record. “No tone” is always there and keeps your own style. To skip AI entirely, turn your actions off.",
       content: <TonesSection />,
+    },
+    {
+      id: "dictionary",
+      label: "Dictionary",
+      icon: BookA,
+      description: "Teach Swor the names and words it gets wrong.",
+      content: <DictionarySection />,
     },
   ],
   [

@@ -129,6 +129,11 @@ export function isTemperatureRefused(status: number, body: string): boolean {
   );
 }
 
+/** Whether a server refused a transcription because of the hint in its `prompt`. */
+export function isHintRefused(status: number, body: string): boolean {
+  return (status === 400 || status === 422) && /\bprompt\b/i.test(body);
+}
+
 function names({ provider, model, feature }: ApiTarget) {
   const custom = provider === "custom";
   const shortModel = model.length > 60 ? `${model.slice(0, 60)}…` : model;
