@@ -1,4 +1,6 @@
 import { useSettingsStore } from "../stores/settingsStore";
+import type { TranscriptionProvider } from "../stores/settingsStore";
+import { AUTO, type SavedLanguage, hasLanguage, sanitizeLanguages } from "../lib/languages";
 import {
   getAllNotes,
   getFolders,
@@ -17,13 +19,15 @@ interface SettingsExport {
   exportedAt: string;
   settings: {
     defaultLanguage: string;
+    /** Missing from files exported before languages could be added. */
+    languages?: SavedLanguage[];
     defaultToneMode: ToneMode;
     sttEngine: "auto" | "device" | "openai";
     theme: "dark" | "light" | "system";
     groqApiKey: string;
     groqModel: string;
     openaiApiKey: string;
-    transcriptionProvider: "openai" | "groq" | "custom";
+    transcriptionProvider: TranscriptionProvider;
     transcriptionModel: string;
     intelligenceProvider: "openai" | "groq" | "custom";
     intelligenceModel: string;
@@ -135,6 +139,7 @@ export async function exportSettings(): Promise<boolean> {
     exportedAt: new Date().toISOString(),
     settings: {
       defaultLanguage: state.defaultLanguage,
+      languages: state.languages,
       defaultToneMode: state.defaultToneMode,
       sttEngine: state.sttEngine,
       theme: state.theme,
@@ -169,6 +174,20 @@ export async function exportSettings(): Promise<boolean> {
 
 // ─── Import settings ───
 
+/**
+ * The languages to use after an import. A file without a usable list keeps the current one, plus
+ * the file's default language: that one was available where the file came from.
+ */
+function getImportedLanguages(settings: SettingsExport["settings"]): SavedLanguage[] {
+  const imported = sanitizeLanguages(settings.languages);
+  if (imported.length > 0) return imported;
+
+  const { languages } = useSettingsStore.getState();
+  const { defaultLanguage } = settings;
+  if (defaultLanguage === AUTO || hasLanguage(languages, String(defaultLanguage))) return languages;
+  return [...languages, ...sanitizeLanguages([{ code: defaultLanguage }])];
+}
+
 export async function importSettings(): Promise<{ success: boolean; error?: string }> {
   const text = await openJsonFile();
   if (!text) return { success: false, error: "No file selected" };
@@ -181,7 +200,10 @@ export async function importSettings(): Promise<{ success: boolean; error?: stri
     }
 
     // Force-apply all settings in a single batch update
-    useSettingsStore.setState(data.settings);
+    useSettingsStore.setState({
+      ...data.settings,
+      languages: getImportedLanguages(data.settings),
+    });
 
     return { success: true };
   } catch {

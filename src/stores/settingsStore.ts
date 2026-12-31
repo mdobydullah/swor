@@ -1,11 +1,16 @@
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
 import { DEFAULT_CLEANUP_PROMPT } from "../lib/constants";
+import { DEFAULT_LANGUAGES, LEGACY_LANGUAGES, type SavedLanguage } from "../lib/languages";
 import { createTauriStorage } from "../lib/tauriStorage";
+import { isInTauri } from "../services/sttService";
 import type { AIAction } from "../types/aiAction";
 import type { ToneMode } from "../types/tone";
 
 export type Provider = "openai" | "groq" | "custom";
+
+/** Transcription can also run on this device; the LLM ("intelligence") provider cannot. */
+export type TranscriptionProvider = Provider | "local";
 
 const DEFAULT_AI_ACTIONS: AIAction[] = [
   {
@@ -18,8 +23,13 @@ const DEFAULT_AI_ACTIONS: AIAction[] = [
   },
 ];
 
+/** The default before On-device. Still the default where that can't run. */
+const LEGACY_TRANSCRIPTION_PROVIDER: TranscriptionProvider = "groq";
+
 interface SettingsStore {
   defaultLanguage: string;
+  /** The languages the user dictates in, in their order. Never empty. */
+  languages: SavedLanguage[];
   defaultToneMode: ToneMode;
   sttEngine: "auto" | "device" | "openai";
   theme: "dark" | "light" | "system";
@@ -27,7 +37,7 @@ interface SettingsStore {
   groqModel: string;
   openaiApiKey: string;
 
-  transcriptionProvider: Provider;
+  transcriptionProvider: TranscriptionProvider;
   transcriptionModel: string;
   intelligenceProvider: Provider;
   intelligenceModel: string;
@@ -41,7 +51,11 @@ interface SettingsStore {
   customIntelligenceModel: string;
 
   dictationShortcut: string;
-  hasSeenAccessibilityModal: boolean;
+  /**
+   * Whether the user was told why pasting needs macOS's permission. Replaces
+   * `hasSeenAccessibilityModal`, which older versions set without showing anything.
+   */
+  accessibilityExplained: boolean;
   autoSaveHistory: boolean;
   alwaysShowFloatWidget: boolean;
   floatWidgetBg: string;
@@ -52,13 +66,14 @@ interface SettingsStore {
   keepInClipboard: boolean;
 
   setDefaultLanguage: (lang: string) => void;
+  setLanguages: (languages: SavedLanguage[]) => void;
   setDefaultToneMode: (tone: ToneMode) => void;
   setSttEngine: (engine: "auto" | "device" | "openai") => void;
   setTheme: (theme: "dark" | "light" | "system") => void;
   setGroqApiKey: (key: string) => void;
   setGroqModel: (model: string) => void;
   setOpenaiApiKey: (key: string) => void;
-  setTranscriptionProvider: (provider: Provider) => void;
+  setTranscriptionProvider: (provider: TranscriptionProvider) => void;
   setTranscriptionModel: (model: string) => void;
   setIntelligenceProvider: (provider: Provider) => void;
   setIntelligenceModel: (model: string) => void;
@@ -70,7 +85,7 @@ interface SettingsStore {
   setCustomIntelligenceApiKey: (v: string) => void;
   setCustomIntelligenceModel: (v: string) => void;
   setDictationShortcut: (shortcut: string) => void;
-  setHasSeenAccessibilityModal: (seen: boolean) => void;
+  setAccessibilityExplained: (explained: boolean) => void;
   setAutoSaveHistory: (enabled: boolean) => void;
   setAlwaysShowFloatWidget: (enabled: boolean) => void;
   setFloatWidgetBg: (bg: string) => void;
@@ -85,6 +100,7 @@ export const useSettingsStore = create<SettingsStore>()(
   persist(
     (set) => ({
       defaultLanguage: "auto",
+      languages: DEFAULT_LANGUAGES,
       defaultToneMode: "casual",
       sttEngine: "auto",
       theme: "dark",
@@ -92,7 +108,8 @@ export const useSettingsStore = create<SettingsStore>()(
       groqModel: "llama-3.3-70b-versatile",
       openaiApiKey: "",
 
-      transcriptionProvider: "groq",
+      // The browser build has its own storage, so its choice never reaches the desktop app
+      transcriptionProvider: isInTauri() ? "local" : LEGACY_TRANSCRIPTION_PROVIDER,
       transcriptionModel: "whisper-large-v3-turbo",
       intelligenceProvider: "groq",
       intelligenceModel: "llama-3.3-70b-versatile",
@@ -106,7 +123,7 @@ export const useSettingsStore = create<SettingsStore>()(
       customIntelligenceModel: "",
 
       dictationShortcut: "Alt+D",
-      hasSeenAccessibilityModal: false,
+      accessibilityExplained: false,
       autoSaveHistory: true,
       alwaysShowFloatWidget: false,
       floatWidgetBg: "",
@@ -117,6 +134,7 @@ export const useSettingsStore = create<SettingsStore>()(
       keepInClipboard: true,
 
       setDefaultLanguage: (lang) => set({ defaultLanguage: lang }),
+      setLanguages: (languages) => set({ languages }),
       setDefaultToneMode: (tone) => set({ defaultToneMode: tone }),
       setSttEngine: (engine) => set({ sttEngine: engine }),
       setTheme: (theme) => set({ theme }),
@@ -135,7 +153,7 @@ export const useSettingsStore = create<SettingsStore>()(
       setCustomIntelligenceApiKey: (v) => set({ customIntelligenceApiKey: v }),
       setCustomIntelligenceModel: (v) => set({ customIntelligenceModel: v }),
       setDictationShortcut: (shortcut) => set({ dictationShortcut: shortcut }),
-      setHasSeenAccessibilityModal: (seen) => set({ hasSeenAccessibilityModal: seen }),
+      setAccessibilityExplained: (explained) => set({ accessibilityExplained: explained }),
       setAutoSaveHistory: (enabled) => set({ autoSaveHistory: enabled }),
       setAlwaysShowFloatWidget: (enabled) => set({ alwaysShowFloatWidget: enabled }),
       setFloatWidgetBg: (bg) => set({ floatWidgetBg: bg }),
@@ -148,6 +166,14 @@ export const useSettingsStore = create<SettingsStore>()(
     {
       name: "settings",
       storage: createJSONStorage(() => createTauriStorage("settings.json")),
+      // Settings saved before a field existed mean its old default, not the new one
+      merge: (persisted, current) => ({
+        ...current,
+        ...(persisted
+          ? { transcriptionProvider: LEGACY_TRANSCRIPTION_PROVIDER, languages: LEGACY_LANGUAGES }
+          : {}),
+        ...(persisted as Partial<SettingsStore> | undefined),
+      }),
     }
   )
 );

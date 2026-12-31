@@ -1,113 +1,283 @@
+import { LANGUAGE_CATALOG } from "./languageCatalog";
+
+/** One of the user's languages, as persisted. `name` is only set for codes outside the catalog. */
+export interface SavedLanguage {
+  code: string;
+  name?: string;
+}
+
+/** Everything the app knows about a language, whether it is in the catalog or custom. */
 export interface Language {
-  code: string; // BCP-47 for Web Speech API e.g. "bn-BD"
-  iso: string; // ISO 639-1 e.g. "bn"
-  label: string; // English name e.g. "Bengali"
-  nativeLabel: string; // Native name e.g. "বাংলা"
-  flag: string; // Emoji flag e.g. "🇧🇩"
-  webSpeechSupported: boolean; // Does Web Speech API support this?
-  whisperSupported: boolean; // Does Whisper support this?
-  rtl: boolean; // Right-to-left script?
+  /** Sent to the transcription service as it is. */
+  code: string;
+  label: string;
+  /** Equal to `label` when there is nothing to add. */
+  nativeLabel: string;
+  /** BCP-47 tag for the Web Speech API, if browsers can recognize the language. */
+  speechTag?: string;
+  speechUnreliable: boolean;
+  rtl: boolean;
+  /** Typed in by the user. Swor knows nothing about it but its name. */
+  custom: boolean;
+  searchText: string;
 }
 
-export const LANGUAGES: Language[] = [
-  {
-    code: "en-US",
-    iso: "en",
-    label: "English",
-    nativeLabel: "English",
-    flag: "🇺🇸",
-    webSpeechSupported: true,
-    whisperSupported: true,
-    rtl: false,
-  },
-  {
-    code: "bn-BD",
-    iso: "bn",
-    label: "Bengali",
-    nativeLabel: "বাংলা",
-    flag: "🇧🇩",
-    webSpeechSupported: false, // Web Speech API unreliable for Bangla
-    whisperSupported: true,
-    rtl: false,
-  },
-  // ADD MORE LANGUAGES HERE — just add an object to this array
-  // Example entries (commented out, ready to enable):
-  //
-  // {
-  //   code: "ar-SA",
-  //   iso: "ar",
-  //   label: "Arabic",
-  //   nativeLabel: "العربية",
-  //   flag: "🇸🇦",
-  //   webSpeechSupported: true,
-  //   whisperSupported: true,
-  //   rtl: true,
-  // },
-  // {
-  //   code: "hi-IN",
-  //   iso: "hi",
-  //   label: "Hindi",
-  //   nativeLabel: "हिन्दी",
-  //   flag: "🇮🇳",
-  //   webSpeechSupported: true,
-  //   whisperSupported: true,
-  //   rtl: false,
-  // },
-  // {
-  //   code: "zh-CN",
-  //   iso: "zh",
-  //   label: "Chinese",
-  //   nativeLabel: "中文",
-  //   flag: "🇨🇳",
-  //   webSpeechSupported: true,
-  //   whisperSupported: true,
-  //   rtl: false,
-  // },
-  // {
-  //   code: "fr-FR",
-  //   iso: "fr",
-  //   label: "French",
-  //   nativeLabel: "Français",
-  //   flag: "🇫🇷",
-  //   webSpeechSupported: true,
-  //   whisperSupported: true,
-  //   rtl: false,
-  // },
-  // {
-  //   code: "es-ES",
-  //   iso: "es",
-  //   label: "Spanish",
-  //   nativeLabel: "Español",
-  //   flag: "🇪🇸",
-  //   webSpeechSupported: true,
-  //   whisperSupported: true,
-  //   rtl: false,
-  // },
-];
+/** The setting that leaves the language to the engine. Not a language: it has no `Language`. */
+export const AUTO = "auto";
+export const AUTO_LABEL = "Auto-detect";
 
-export const AUTO_LANGUAGE = {
-  code: "auto",
-  iso: "auto",
-  label: "Auto Detect",
-  nativeLabel: "Auto",
-  flag: "🌐",
-  webSpeechSupported: false,
-  whisperSupported: true,
-  rtl: false,
-};
+export const DEFAULT_LANGUAGES: SavedLanguage[] = [{ code: "en" }];
 
-/** Get Language object from iso code (does not include auto). */
-export function getLanguage(iso: string): Language | undefined {
-  return LANGUAGES.find((l) => l.iso === iso);
+/** What everyone could dictate in before the list could be edited. */
+export const LEGACY_LANGUAGES: SavedLanguage[] = [{ code: "en" }, { code: "bn" }];
+
+/** Lower-case and without Latin accents, so "espanol" finds "Español". Other scripts keep theirs. */
+function toSearchText(text: string): string {
+  return text
+    .normalize("NFD")
+    .replace(/\p{Script=Inherited}/gu, "")
+    .toLowerCase();
 }
 
-/** Get Web Speech API lang code (BCP-47). Falls back to "en-US". */
-export function getWebSpeechCode(iso: string): string {
-  return LANGUAGES.find((l) => l.iso === iso)?.code ?? "en-US";
+/** The languages Whisper accepts, sorted by English name. */
+const LANGUAGES: readonly Language[] = LANGUAGE_CATALOG.map(
+  ({ rtl = false, speechUnreliable = false, aliases = "", ...entry }) => ({
+    ...entry,
+    rtl,
+    speechUnreliable,
+    custom: false,
+    searchText: toSearchText(`${entry.label} ${entry.nativeLabel} ${aliases}`),
+  })
+);
+
+const BY_CODE = new Map(LANGUAGES.map((language) => [language.code, language]));
+
+export function isSameCode(a: string, b: string): boolean {
+  return a.toLowerCase() === b.toLowerCase();
 }
 
-/** Get Whisper language code (ISO 639-1). Returns undefined for auto-detect. */
-export function getWhisperCode(iso: string): string | undefined {
-  if (iso === "auto" || iso === "") return undefined;
-  return LANGUAGES.find((l) => l.iso === iso)?.iso ?? iso;
+export function hasLanguage(languages: readonly SavedLanguage[], code: string): boolean {
+  return languages.some((l) => isSameCode(l.code, code));
+}
+
+function findCatalogLanguage(code: string): Language | undefined {
+  return BY_CODE.get(code.toLowerCase());
+}
+
+export function getLanguage({ code, name }: SavedLanguage): Language {
+  const label = name || code;
+  return (
+    findCatalogLanguage(code) ?? {
+      code,
+      label,
+      nativeLabel: label,
+      speechTag: code,
+      speechUnreliable: false,
+      rtl: false,
+      custom: true,
+      searchText: "",
+    }
+  );
+}
+
+/** What to call a language that may no longer be one of the user's. */
+export function getLanguageLabel(code: string, languages: readonly SavedLanguage[] = []): string {
+  if (code === AUTO) return AUTO_LABEL;
+  return getLanguage({ code, name: getCustomName(code, languages) }).label;
+}
+
+/** The name of a custom language. Saved with transcripts, so it survives removing the language. */
+export function getCustomName(
+  code: string,
+  languages: readonly SavedLanguage[]
+): string | undefined {
+  return languages.find((l) => isSameCode(l.code, code))?.name;
+}
+
+/** Fills `{language}` in prompts: the name (which models understand better) and the code. */
+export function describeLanguageForPrompt(language: SavedLanguage): string {
+  if (language.code === AUTO) return AUTO;
+  const { label, code } = getLanguage(language);
+  return label === code ? code : `${label} (${code})`;
+}
+
+/** The `language` field for a transcription service. Undefined leaves detection to the service. */
+export function getLanguageParam(code: string): string | undefined {
+  return code === AUTO || code === "" ? undefined : code;
+}
+
+/** `lang` for the Web Speech API. Empty means the browser's default. */
+export function getSpeechTag(code: string): string {
+  return code === AUTO ? "" : (getLanguage({ code }).speechTag ?? "");
+}
+
+/** Catalog languages matching a name or code, best first. An empty query matches everything. */
+export function searchLanguages(query: string): readonly Language[] {
+  const text = toSearchText(query.trim());
+  if (text === "") return LANGUAGES;
+  const rank = ({ code, searchText }: Language) => {
+    if (code === text) return 0;
+    if (searchText.startsWith(text)) return 1;
+    if (searchText.includes(` ${text}`)) return 2;
+    return searchText.includes(text) ? 3 : null;
+  };
+  return LANGUAGES.map((language) => ({ language, rank: rank(language) }))
+    .filter((match): match is { language: Language; rank: number } => match.rank !== null)
+    .sort((a, b) => a.rank - b.rank)
+    .map(({ language }) => language);
+}
+
+// ─── Custom codes ───
+
+const MAX_CODE_LENGTH = 35;
+export const MAX_NAME_LENGTH = 40;
+// Also has to fit in a header and in a comma-separated list
+const CODE_PATTERN = /^[a-z0-9][a-z0-9._-]*$/i;
+
+export function isValidCode(code: string): boolean {
+  return code.length <= MAX_CODE_LENGTH && CODE_PATTERN.test(code) && !isSameCode(code, AUTO);
+}
+
+/** Why a trimmed custom code can't be added. Null when it can. */
+export function describeCodeProblem(
+  code: string,
+  languages: readonly SavedLanguage[]
+): string | null {
+  if (code === "") return "Enter the code your transcription service expects.";
+  if (isSameCode(code, AUTO)) return "This code is reserved for Auto-detect.";
+  if (code.length > MAX_CODE_LENGTH) return `Use at most ${MAX_CODE_LENGTH} characters.`;
+  if (!CODE_PATTERN.test(code)) return "Use only letters, numbers, hyphens, underscores and dots.";
+  if (hasLanguage(languages, code)) {
+    return `${getLanguageLabel(code, languages)} already uses this code.`;
+  }
+  const known = findCatalogLanguage(code);
+  return known ? `This is ${known.label}. Go back and choose it from the list.` : null;
+}
+
+/** Turn untrusted data into a usable list: invalid and repeated entries are dropped. */
+export function sanitizeLanguages(value: unknown): SavedLanguage[] {
+  if (!Array.isArray(value)) return [];
+  const result: SavedLanguage[] = [];
+  for (const entry of value as unknown[]) {
+    if (typeof entry !== "object" || entry === null) continue;
+    const { code: rawCode, name: rawName } = entry as Record<string, unknown>;
+    const code = typeof rawCode === "string" ? rawCode.trim() : "";
+    if (!isValidCode(code) || hasLanguage(result, code)) continue;
+    const known = findCatalogLanguage(code);
+    const name = typeof rawName === "string" ? rawName.trim().slice(0, MAX_NAME_LENGTH) : "";
+    result.push(known ? { code: known.code } : { code, name: name || code });
+  }
+  return result;
+}
+
+// ─── What each engine can do with a language ───
+
+export type TranscriptionEngine = "device" | "openai" | "groq" | "custom" | "local";
+
+/** The parts of an on-device model that decide which languages work. */
+export interface LocalPack {
+  languages: string[];
+  installed: boolean;
+}
+
+export type LanguageStatus =
+  | { kind: "ready" }
+  /** Works, but expect mistakes. */
+  | { kind: "unreliable" }
+  | { kind: "needs-download" }
+  | { kind: "unavailable"; reason: string };
+
+const READY: LanguageStatus = { kind: "ready" };
+
+/** The on-device models that cover a language. For Auto-detect, any of the user's languages. */
+export function findPacks<T extends LocalPack>(
+  packs: readonly T[],
+  code: string,
+  languages: readonly SavedLanguage[]
+): T[] {
+  const codes = code === AUTO ? languages.map((l) => l.code) : [code];
+  return packs.filter((pack) => pack.languages.some((l) => codes.includes(l)));
+}
+
+/**
+ * What to expect from one engine for one language (or Auto-detect). Only the on-device engine can
+ * say what it supports; for the others this claims nothing it can't know. `packs` is undefined
+ * while the on-device models are unknown.
+ */
+export function getLanguageStatus(
+  code: string,
+  engine: TranscriptionEngine,
+  languages: readonly SavedLanguage[],
+  packs: readonly LocalPack[] | undefined
+): LanguageStatus {
+  if (engine === "device") {
+    if (code === AUTO) return READY;
+    const { speechTag, speechUnreliable } = getLanguage({ code });
+    if (!speechTag) return { kind: "unavailable", reason: "Not available with browser speech" };
+    return speechUnreliable ? { kind: "unreliable" } : READY;
+  }
+  if (engine !== "local" || packs === undefined) return READY;
+
+  const matching = findPacks(packs, code, languages);
+  if (matching.length === 0) return { kind: "unavailable", reason: "Not available on-device" };
+  return matching.some((pack) => pack.installed) ? READY : { kind: "needs-download" };
+}
+
+/** Why nothing can be transcribed yet, written for the user. */
+export interface STTProblem {
+  title: string;
+  /** Complete without the title. */
+  message: string;
+  /** The Settings section where it is fixed. */
+  section: "transcription" | "preferences";
+  /** Downloading an on-device model fixes it. */
+  needsDownload?: true;
+  /** Choosing another language fixes it. */
+  needsLanguage?: true;
+}
+
+/** Why the chosen language can't be transcribed. Null when it can. */
+export function describeLanguageProblem(
+  code: string,
+  engine: TranscriptionEngine,
+  languages: readonly SavedLanguage[],
+  packs: readonly LocalPack[] | undefined
+): STTProblem | null {
+  const label = getLanguageLabel(code, languages);
+  if (code !== AUTO && !hasLanguage(languages, code)) {
+    return {
+      title: "Choose another language",
+      message: `${label} isn't in your languages. Choose another language or add it in Settings → Preferences.`,
+      section: "preferences",
+      needsLanguage: true,
+    };
+  }
+
+  const status = getLanguageStatus(code, engine, languages, packs);
+  if (status.kind === "needs-download") {
+    const subject = code === AUTO ? "" : ` for ${label}`;
+    return {
+      title: code === AUTO ? "Download a model to start" : `Download a model for ${label}`,
+      message: `No on-device model installed${subject}. Download one in Settings → Transcription.`,
+      section: "transcription",
+      needsDownload: true,
+    };
+  }
+  if (status.kind === "unavailable") {
+    const where = engine === "device" ? "with browser speech" : "on-device";
+    if (code === AUTO) {
+      return {
+        title: "Transcription isn't set up",
+        message: `None of your languages is available ${where}. Add another in Settings → Preferences or choose another provider in Settings → Transcription.`,
+        section: "transcription",
+      };
+    }
+    return {
+      title: "Choose another language",
+      message: `${label} isn't available ${where}. Choose another language or another provider in Settings → Transcription.`,
+      section: "transcription",
+      needsLanguage: true,
+    };
+  }
+  return null;
 }
