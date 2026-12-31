@@ -30,6 +30,7 @@ const waveEl = byId("wave");
 const strip = byId("strip");
 const timerEl = byId("timer");
 const keysEl = byId("keys");
+const hintVerb = byId("hint-verb");
 const hintText = byId("hint-text");
 const stopButton = byId("stop-btn");
 const noticeEl = byId("notice");
@@ -209,6 +210,8 @@ function applyConfig(config: FloatConfig) {
   );
   // Four keys fill the pill by themselves
   const keyCount = config.shortcut.length;
+  hintVerb.textContent = config.holds && keyCount > 0 && keyCount < 3 ? "Hold" : "";
+  hintVerb.hidden = hintVerb.textContent === "";
   hintText.textContent = keyCount === 0 ? "Click to dictate" : keyCount < 4 ? "to dictate" : "";
 }
 

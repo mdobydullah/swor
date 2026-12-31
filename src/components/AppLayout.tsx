@@ -2,17 +2,11 @@ import { cn } from "@/lib/utils";
 import { Link, useRouterState } from "@tanstack/react-router";
 import { FileText, History, type LucideIcon, Mic, Settings } from "lucide-react";
 import type { ReactNode } from "react";
-import { useEffect, useRef } from "react";
 import { useAccessibilityPrompt } from "../hooks/useAccessibilityPrompt";
 import { useQuickRecord } from "../hooks/useQuickRecord";
+import { useQuickRecordShortcuts } from "../hooks/useQuickRecordShortcuts";
 import { SettingsModal } from "../pages/SettingsPage";
-import {
-  registerDictationShortcut,
-  unregisterDictationShortcut,
-} from "../services/shortcutService";
 import { useSettingsModalStore } from "../stores/settingsModalStore";
-import { useSettingsStore } from "../stores/settingsStore";
-import { useShortcutStore } from "../stores/shortcutStore";
 import { AccessibilityDialog } from "./AccessibilityDialog";
 import { QuickRecordNotice } from "./QuickRecordNotice";
 import { ThemeToggle } from "./ThemeToggle";
@@ -43,48 +37,13 @@ export function AppLayout({ children }: AppLayoutProps) {
   const settingsOpen = useSettingsModalStore((s) => s.open);
   const setSettingsOpen = useSettingsModalStore((s) => s.setOpen);
 
-  const dictationShortcut = useSettingsStore((s) => s.dictationShortcut);
+  // The page on screen. The address changes before its page is there: with that as the key, the old
+  // page would be mounted once more under the new one.
+  const pagePath = routerState.matches.at(-1)?.pathname;
 
   const quickRecord = useQuickRecord();
-  // Keep a ref so the shortcut callback always sees latest status/actions
-  const quickRecordRef = useRef(quickRecord);
-  quickRecordRef.current = quickRecord;
-
   const accessibility = useAccessibilityPrompt();
-  const { allowRecording } = accessibility;
-
-  // Register / re-register global shortcut whenever dictationShortcut changes
-  useEffect(() => {
-    const shortcut = dictationShortcut;
-    if (!shortcut) return;
-
-    async function startIfAllowed() {
-      if (await allowRecording()) await quickRecordRef.current.start();
-    }
-
-    const { setProblem } = useShortcutStore.getState();
-    let isCurrent = true;
-    registerDictationShortcut(shortcut, () => {
-      const { status, stop } = quickRecordRef.current;
-      if (status === "recording") {
-        void stop();
-      } else if (status === "idle") {
-        void startIfAllowed();
-      }
-    }).then(
-      () => {
-        if (isCurrent) setProblem(null);
-      },
-      (err: unknown) => {
-        if (isCurrent) setProblem(err instanceof Error ? err.message : String(err));
-      }
-    );
-
-    return () => {
-      isCurrent = false;
-      void unregisterDictationShortcut(shortcut);
-    };
-  }, [dictationShortcut, allowRecording]);
+  useQuickRecordShortcuts(quickRecord, accessibility.allowRecording);
 
   function isActive(to: string): boolean {
     return to === "/" ? currentPath === "/" : currentPath.startsWith(to);
@@ -151,7 +110,7 @@ export function AppLayout({ children }: AppLayoutProps) {
 
         {/* Content */}
         <div className="relative flex-1 overflow-hidden">
-          <div key={currentPath} className="absolute inset-0 animate-enter overflow-y-auto">
+          <div key={pagePath} className="absolute inset-0 animate-enter overflow-y-auto">
             {children}
           </div>
         </div>

@@ -18,6 +18,11 @@ export function isValidShortcut(shortcut: string): boolean {
   return modifiers.length > 0 || FUNCTION_KEY.test(key);
 }
 
+/** Escape works alone here: Swor only takes the key while a recording runs. */
+export function isValidCancelShortcut(shortcut: string): boolean {
+  return shortcut === "Escape" || isValidShortcut(shortcut);
+}
+
 const KEY_NAMES: Record<string, string> = {
   Space: "Space",
   Enter: "Enter",
@@ -42,9 +47,12 @@ function getKeyName(code: string): string | null {
 /**
  * Convert a keyboard event to a shortcut the global-shortcut plugin reads, e.g.
  * "CommandOrControl+Shift+Space". Null while only modifiers are held and for keys that need one:
- * function keys work alone, but a letter would no longer type.
+ * function keys work alone, but a letter would no longer type. `isValid` says what is allowed.
  */
-export function keyboardEventToShortcut(e: KeyboardEvent): string | null {
+export function keyboardEventToShortcut(
+  e: KeyboardEvent,
+  isValid: (shortcut: string) => boolean = isValidShortcut
+): string | null {
   const key = getKeyName(e.code);
   if (key === null) return null;
 
@@ -55,7 +63,7 @@ export function keyboardEventToShortcut(e: KeyboardEvent): string | null {
   if (e.altKey) modifiers.push("Alt");
 
   const shortcut = [...modifiers, key].join("+");
-  return isValidShortcut(shortcut) ? shortcut : null;
+  return isValid(shortcut) ? shortcut : null;
 }
 
 const MAC_BADGES: Record<string, string> = {
@@ -81,4 +89,20 @@ const OTHER_BADGES: Record<string, string> = {
 export function shortcutToBadges(shortcut: string): string[] {
   const badges = isMac() ? MAC_BADGES : OTHER_BADGES;
   return shortcut.split("+").map((key) => badges[key] ?? key);
+}
+
+/** Whether two shortcuts are the same keys, however they are written. */
+export function isSameShortcut(a: string, b: string): boolean {
+  const normalize = (shortcut: string) => shortcutToBadges(shortcut).sort().join("+");
+  return normalize(a) === normalize(b);
+}
+
+/**
+ * `shortcut` as the system sees it while the modifiers of `held` are down too. The system only
+ * reports exact matches, so while Alt+D is held, Escape arrives as Alt+Escape.
+ */
+export function addModifiers(shortcut: string, held: string): string {
+  const keys = shortcut.split("+");
+  const extra = held.split("+").filter((key) => MODIFIERS.has(key) && !keys.includes(key));
+  return [...extra, ...keys].join("+");
 }

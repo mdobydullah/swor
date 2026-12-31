@@ -14,12 +14,9 @@ fn position_file_path(app: &AppHandle) -> Option<std::path::PathBuf> {
 
 fn save_position(app: &AppHandle, x: i32, y: i32) {
     if let Some(path) = position_file_path(app) {
-        if let Some(parent) = path.parent() {
-            let _ = std::fs::create_dir_all(parent);
-        }
         let pos = FloatPosition { x, y };
         if let Ok(json) = serde_json::to_string(&pos) {
-            let _ = std::fs::write(&path, json);
+            let _ = super::storage::write_atomic(&path, json.as_bytes());
         }
     }
 }

@@ -223,6 +223,7 @@ function useSpaceKey(onPress: (() => void) | null) {
 export function RecordingPage() {
   const { isRecording, duration, language } = useRecordingStore();
   const dictationShortcut = useSettingsStore((s) => s.dictationShortcut);
+  const holdsShortcut = useSettingsStore((s) => s.shortcutMode === "hold");
   const setSettingsOpen = useSettingsModalStore((s) => s.setOpen);
 
   const { sessions, currentId } = useTranscriptStore();
@@ -309,7 +310,8 @@ export function RecordingPage() {
               <StageText title="Start recording">
                 {isInTauri() && dictationShortcut && (
                   <p className="flex items-center gap-1.5">
-                    <Keys shortcut={dictationShortcut} /> to dictate into any app
+                    {holdsShortcut && "Hold"} <Keys shortcut={dictationShortcut} /> to dictate into
+                    any app
                   </p>
                 )}
               </StageText>

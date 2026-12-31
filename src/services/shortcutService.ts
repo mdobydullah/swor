@@ -29,10 +29,16 @@ function describeShortcutError(err: unknown): string {
   return `This shortcut isn't active: ${reason}. Try again or choose a different one.`;
 }
 
+interface ShortcutHandlers {
+  /** Keys that stay down may report more presses. */
+  onPress: () => void;
+  onRelease?: () => void;
+}
+
 /** Listen for a shortcut in every app. Rejects with a user-facing reason if that isn't possible. */
-export async function registerDictationShortcut(
+export async function registerShortcut(
   shortcut: string,
-  onTrigger: () => void
+  { onPress, onRelease }: ShortcutHandlers
 ): Promise<void> {
   if (!isInTauri()) return;
   await enqueue(async () => {
@@ -41,7 +47,8 @@ export async function registerDictationShortcut(
       // Left over when this page was reloaded
       await unregister(shortcut).catch(() => {});
       await register(shortcut, (event: { state: string }) => {
-        if (event.state === "Pressed") onTrigger();
+        if (event.state === "Pressed") onPress();
+        else onRelease?.();
       });
     } catch (err) {
       throw new Error(describeShortcutError(err));
@@ -49,7 +56,7 @@ export async function registerDictationShortcut(
   });
 }
 
-export async function unregisterDictationShortcut(shortcut: string): Promise<void> {
+export async function unregisterShortcut(shortcut: string): Promise<void> {
   if (!isInTauri()) return;
   await enqueue(async () => {
     const { unregister } = await import("@tauri-apps/plugin-global-shortcut");

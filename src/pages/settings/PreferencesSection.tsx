@@ -15,7 +15,14 @@ import {
   getLanguageStatus,
   hasLanguage,
 } from "../../lib/languages";
-import { DEFAULT_SHORTCUT, keyboardEventToShortcut } from "../../lib/shortcut";
+import {
+  DEFAULT_SHORTCUT,
+  isSameShortcut,
+  isValidCancelShortcut,
+  isValidShortcut,
+  keyboardEventToShortcut,
+} from "../../lib/shortcut";
+import type { ShortcutMode } from "../../lib/shortcutPress";
 import { describeReplacedTone, getSelectableTones, getToneLabel } from "../../lib/tones";
 import { cn } from "../../lib/utils";
 import {
@@ -187,33 +194,119 @@ function DefaultToneRow() {
 
 // ─── Shortcut ───
 
+const SHORTCUT_MODES: readonly { value: ShortcutMode; label: string }[] = [
+  { value: "toggle", label: "Press to start and stop" },
+  { value: "hold", label: "Hold to talk" },
+];
+
 function ShortcutGroup() {
   const dictationShortcut = useSettingsStore((s) => s.dictationShortcut);
   const setDictationShortcut = useSettingsStore((s) => s.setDictationShortcut);
+  const shortcutMode = useSettingsStore((s) => s.shortcutMode);
+  const setShortcutMode = useSettingsStore((s) => s.setShortcutMode);
+  const cancelShortcut = useSettingsStore((s) => s.cancelShortcut);
+  const setCancelShortcut = useSettingsStore((s) => s.setCancelShortcut);
   const problem = useShortcutStore((s) => s.problem);
+  const cancelProblem = useShortcutStore((s) => s.cancelProblem);
+
+  return (
+    <SettingsGroup title="Shortcut">
+      <ShortcutRow
+        label="Dictation shortcut"
+        help="Trigger background dictation from any app"
+        captureHelp="Press a function key or a key together with a modifier"
+        shortcut={dictationShortcut}
+        onChange={setDictationShortcut}
+        isValid={isValidShortcut}
+        taken={{ shortcut: cancelShortcut, name: "cancel shortcut" }}
+        problem={problem}
+        reset={{ label: "Reset", shortcut: DEFAULT_SHORTCUT }}
+      />
+      <SettingsRow
+        label="Shortcut mode"
+        help={
+          shortcutMode === "hold"
+            ? "Records while you hold the keys and stops when you let go. Holding them for less than 0.3 seconds does nothing."
+            : "Press the shortcut to start and press it again to stop"
+        }
+      >
+        <Select
+          aria-label="Shortcut mode"
+          className="w-52"
+          value={shortcutMode}
+          onChange={(e) => {
+            const next = SHORTCUT_MODES.find(({ value }) => value === e.target.value);
+            if (next) setShortcutMode(next.value);
+          }}
+        >
+          {SHORTCUT_MODES.map(({ value, label }) => (
+            <option key={value} value={value}>
+              {label}
+            </option>
+          ))}
+        </Select>
+      </SettingsRow>
+      <ShortcutRow
+        label="Cancel shortcut"
+        help="Throws the running shortcut recording away. Other apps can use the key the rest of the time."
+        captureHelp="Press Escape, a function key or a key together with a modifier"
+        shortcut={cancelShortcut}
+        onChange={setCancelShortcut}
+        isValid={isValidCancelShortcut}
+        taken={{ shortcut: dictationShortcut, name: "dictation shortcut" }}
+        problem={cancelProblem}
+        reset={{ label: "Remove", shortcut: "" }}
+      />
+      <SilenceStopRow />
+      <SoundsRow />
+    </SettingsGroup>
+  );
+}
+
+function ShortcutRow({
+  label,
+  help,
+  captureHelp,
+  shortcut,
+  onChange,
+  isValid,
+  taken,
+  problem,
+  reset,
+}: Readonly<{
+  label: string;
+  help: string;
+  /** Which keys it takes. */
+  captureHelp: string;
+  /** Empty for none. */
+  shortcut: string;
+  onChange: (shortcut: string) => void;
+  isValid: (shortcut: string) => boolean;
+  /** The other shortcut, which can't be used here. */
+  taken: { shortcut: string; name: string };
+  /** Why the saved shortcut doesn't work. */
+  problem: string | null;
+  reset: { label: string; shortcut: string };
+}>) {
   const [capturing, setCapturing] = useState(false);
   const [captured, setCaptured] = useState<string | null>(null);
   const [saved, flashSaved] = useFlash();
+  const isTaken =
+    captured !== null && taken.shortcut !== "" && isSameShortcut(captured, taken.shortcut);
 
   function startCapture() {
     setCaptured(null);
     setCapturing(true);
   }
 
-  function cancelCapture() {
+  function stopCapture() {
     setCaptured(null);
     setCapturing(false);
   }
 
-  function save() {
-    if (!captured) return;
-    setDictationShortcut(captured);
-    cancelCapture();
-    flashSaved();
-  }
-
-  function reset() {
-    setDictationShortcut(DEFAULT_SHORTCUT);
+  function save(next: string) {
+    onChange(next);
+    stopCapture();
     flashSaved();
   }
 
@@ -223,79 +316,85 @@ function ShortcutGroup() {
     function onKeyDown(e: KeyboardEvent) {
       e.preventDefault();
       e.stopPropagation();
-      const shortcut = keyboardEventToShortcut(e);
-      if (shortcut) setCaptured(shortcut);
+      const pressed = keyboardEventToShortcut(e, isValid);
+      if (pressed) setCaptured(pressed);
     }
 
     globalThis.addEventListener("keydown", onKeyDown, true);
     return () => globalThis.removeEventListener("keydown", onKeyDown, true);
-  }, [capturing]);
+  }, [capturing, isValid]);
 
-  let help = "Trigger background dictation from any app";
-  if (capturing) {
-    help = captured
-      ? "Save it or press a different one"
-      : "Press a function key or a key together with a modifier";
-  }
+  let shownHelp = help;
+  if (capturing) shownHelp = captured ? "Save it or press a different one" : captureHelp;
+  const warning = isTaken ? `This is your ${taken.name}. Press a different one.` : problem;
 
   return (
-    <SettingsGroup title="Shortcut">
-      <SettingsRow
-        label="Dictation shortcut"
-        help={help}
-        saved={saved && problem === null}
-        below={
-          problem && (
-            <p role="alert" className="text-label text-warning-ink [overflow-wrap:anywhere]">
-              {problem}
-            </p>
-          )
-        }
-      >
-        {capturing ? (
-          <>
-            {captured && <Keys shortcut={captured} />}
-            <Button size="sm" onClick={cancelCapture}>
-              Cancel
+    <SettingsRow
+      label={label}
+      help={shownHelp}
+      saved={saved && problem === null}
+      below={
+        warning && (
+          <p role="alert" className="text-label text-warning-ink [overflow-wrap:anywhere]">
+            {warning}
+          </p>
+        )
+      }
+    >
+      {capturing ? (
+        <>
+          {captured && <Keys shortcut={captured} />}
+          <Button size="sm" onClick={stopCapture}>
+            Cancel
+          </Button>
+          <Button
+            size="sm"
+            variant="primary"
+            onClick={() => captured && save(captured)}
+            disabled={!captured || isTaken}
+          >
+            Save
+          </Button>
+        </>
+      ) : (
+        <>
+          {shortcut && <Keys shortcut={shortcut} />}
+          {shortcut !== reset.shortcut && (
+            <Button size="sm" variant="ghost" onClick={() => save(reset.shortcut)}>
+              {reset.label}
             </Button>
-            <Button size="sm" variant="primary" onClick={save} disabled={!captured}>
-              Save
-            </Button>
-          </>
-        ) : (
-          <>
-            <Keys shortcut={dictationShortcut} />
-            {dictationShortcut !== DEFAULT_SHORTCUT && (
-              <Button size="sm" variant="ghost" onClick={reset}>
-                Reset
-              </Button>
-            )}
-            <Button size="sm" onClick={startCapture}>
-              Change
-            </Button>
-          </>
-        )}
-      </SettingsRow>
-      <SilenceStopRow />
-    </SettingsGroup>
+          )}
+          <Button size="sm" onClick={startCapture}>
+            {shortcut ? "Change" : "Set"}
+          </Button>
+        </>
+      )}
+    </SettingsRow>
   );
 }
 
 const SILENCE_STOPS: readonly SilenceStop[] = [0, 2, 3, 5, 10];
 
+function describeSilenceStop(silenceStop: SilenceStop, mode: ShortcutMode): string {
+  if (mode === "hold") {
+    const inWidget =
+      silenceStop === 0
+        ? "A recording you start in the widget runs until you stop it."
+        : "Ends a recording you start in the widget when it hears nothing for this long.";
+    return `${inWidget} While you hold the shortcut, only a full minute of silence ends the recording, in case Swor misses that you let go.`;
+  }
+  return silenceStop === 0
+    ? "A shortcut recording runs until you press the shortcut again or stop it in the widget. There is no time limit."
+    : "Ends a shortcut recording when it hears nothing for this long, also before you start speaking. If it doesn't end in a noisy room, lower the sensitivity in Settings → System.";
+}
+
 function SilenceStopRow() {
   const silenceStop = useSettingsStore((s) => s.silenceStop);
   const setSilenceStop = useSettingsStore((s) => s.setSilenceStop);
+  const shortcutMode = useSettingsStore((s) => s.shortcutMode);
 
   return (
-    <SettingsRow
-      label="Stop after silence"
-      help={
-        silenceStop === 0
-          ? "A shortcut recording runs until you press the shortcut again or stop it in the widget. There is no time limit."
-          : "Ends a shortcut recording when it hears nothing for this long, also before you start speaking. Background noise can count as sound."
-      }
-    >
+    <SettingsRow label="Stop after silence" help={describeSilenceStop(silenceStop, shortcutMode)}>
       <Select
         aria-label="Stop after silence"
         className="w-32"
@@ -312,6 +411,20 @@ function SilenceStopRow() {
         ))}
       </Select>
     </SettingsRow>
+  );
+}
+
+function SoundsRow() {
+  const recordingSounds = useSettingsStore((s) => s.recordingSounds);
+  const setRecordingSounds = useSettingsStore((s) => s.setRecordingSounds);
+
+  return (
+    <SwitchRow
+      label="Sounds"
+      help="Play a short sound when a shortcut recording starts, stops, is cancelled or fails"
+      checked={recordingSounds}
+      onChange={setRecordingSounds}
+    />
   );
 }
 

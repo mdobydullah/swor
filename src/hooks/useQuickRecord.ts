@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { MIN_WORDS_FOR_CLEANUP } from "../lib/constants";
 import { countWords } from "../lib/formatters";
 import { getCustomName } from "../lib/languages";
 import { shortcutToBadges } from "../lib/shortcut";
@@ -21,6 +20,7 @@ import {
 import { cleanText, resolveIntelligence } from "../services/llmService";
 import { describeMissingMicrophone } from "../services/microphoneService";
 import { type PasteOutcome, copyAndPaste, copyText } from "../services/shortcutService";
+import { type Cue, playCue } from "../services/soundService";
 import { saveTranscript } from "../services/storageService";
 import { checkBackgroundSTTReady, getSTTConfig, transcribeChunk } from "../services/sttService";
 import type { STTConfig } from "../services/sttService";
@@ -37,6 +37,24 @@ interface SessionOutcome {
   result: QuickRecordResult;
   notice: QuickRecordNotice | null;
 }
+
+/** A recording started by holding the shortcut. */
+export interface Hold {
+  /** Whether the keys were let go. */
+  isReleased: () => boolean;
+}
+
+/**
+ * The silence that ends a recording while the shortcut is held. Holding means "still talking", so
+ * the user's own limit doesn't apply. But the system may not report that the keys were let go.
+ */
+const HELD_SILENCE_STOP_SECONDS = 60;
+
+/** The sound for an ending that isn't the usual one. */
+const ENDING_CUES: Partial<Record<NonNullable<QuickRecordResult>, Cue>> = {
+  cancelled: "cancel",
+  failed: "error",
+};
 
 const TEXT_ENDINGS: Record<TextEnding, string> = { none: "", space: " ", newline: "\n" };
 
@@ -59,16 +77,19 @@ export async function runEnabledActions(
     .filter((a): a is NonNullable<typeof a> => !!a && a.enabled);
 
   if (actionsToRun.length === 0) return text;
-  if (countWords(text) < MIN_WORDS_FOR_CLEANUP) return text;
 
   const intelligence = resolveIntelligence(settings);
   if (!intelligence.ready) return text;
 
   const language = { code: lang, name: getCustomName(lang, settings.languages) };
+  const dictionary = {
+    terms: settings.dictionaryTerms,
+    replacements: settings.dictionaryReplacements,
+  };
   let result = text;
   for (const action of actionsToRun) {
     try {
-      result = await cleanText(result, tone, language, intelligence.config, action.prompt);
+      result = await cleanText(result, tone, language, intelligence.config, dictionary, action);
     } catch (err) {
       // Action failed: keep current text and continue
       onError?.(err);
@@ -88,6 +109,7 @@ function sendFloatConfig(): Promise<void> {
     opacity: settings.floatWidgetOpacity,
     textColor: settings.floatWidgetTextColor,
     shortcut: settings.dictationShortcut ? shortcutToBadges(settings.dictationShortcut) : [],
+    holds: settings.shortcutMode === "hold",
     alwaysShow: settings.alwaysShowFloatWidget,
     pastes: settings.afterDictation === "paste",
   });
@@ -158,6 +180,7 @@ export function useQuickRecord() {
   const floatWidgetOpacity = useSettingsStore((s) => s.floatWidgetOpacity);
   const floatWidgetTextColor = useSettingsStore((s) => s.floatWidgetTextColor);
   const dictationShortcut = useSettingsStore((s) => s.dictationShortcut);
+  const shortcutMode = useSettingsStore((s) => s.shortcutMode);
   const afterDictation = useSettingsStore((s) => s.afterDictation);
 
   const chunkPromisesRef = useRef<Promise<void>[]>([]);
@@ -178,6 +201,7 @@ export function useQuickRecord() {
   // Set when the system default had to stand in for the chosen microphone.
   const missingMicRef = useRef<string | null>(null);
   const isPausedRef = useRef(false);
+  const isHeldRef = useRef(false);
   const lastActivityRef = useRef<number>(Date.now());
   const autoStopTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   // Stores all session-scoped float event unlisteners
@@ -207,6 +231,7 @@ export function useQuickRecord() {
     floatWidgetBg,
     floatWidgetOpacity,
     floatWidgetTextColor,
+    shortcutMode,
   ]);
 
   // The float's page can load after the pushes above or reload, so it asks when ready
@@ -268,10 +293,13 @@ export function useQuickRecord() {
       isPausedRef.current = false;
       stopTimer();
       cleanupSessionListeners();
+      const cue = outcome.result && ENDING_CUES[outcome.result];
+      const played = cue ? playCue(cue) : Promise.resolve();
       try {
         // Before releasing the activity: this page may be suspended right after
         if (outcome.notice) await showFloatNotice(outcome.notice);
         else await restFloat();
+        await played;
       } finally {
         await Promise.all([exitRecordingKeepalive(), endRecordingActivity()]);
         setResult(outcome.result);
@@ -403,9 +431,12 @@ export function useQuickRecord() {
       // Stopping a recorder that is still starting would leave it running
       await setupRef.current;
       await audioRecorderSvc.stopRecording();
+      // Only now that the microphone is released
+      const played = playCue("stop");
       await Promise.allSettled(chunkPromisesRef.current);
       tryFlushInOrder();
       outcome = await finishDictation();
+      await played;
     } catch (err) {
       outcome = { result: "failed", notice: { kind: "error", message: errorMessage(err) } };
     }
@@ -449,6 +480,7 @@ export function useQuickRecord() {
     // Keep background timers alive for the whole session (works even when Swor
     // is behind another app or hidden to tray).
     await beginRecordingActivity();
+    const played = playCue("start");
 
     // Capture the editable field focused right now (paste-at-origin for in-Swor
     // dictation).
@@ -481,6 +513,8 @@ export function useQuickRecord() {
       ];
     }
 
+    // Opening the microphone earlier would record the sound
+    await played;
     const missing = await audioRecorderSvc.startRecording(
       (chunk) => {
         if (cancelledRef.current) return;
@@ -514,7 +548,9 @@ export function useQuickRecord() {
 
     // Auto-stop on silence, skipped while paused
     autoStopTimerRef.current = setInterval(() => {
-      const { silenceStop } = useSettingsStore.getState();
+      const silenceStop = isHeldRef.current
+        ? HELD_SILENCE_STOP_SECONDS
+        : useSettingsStore.getState().silenceStop;
       if (
         silenceStop > 0 &&
         sessionActiveRef.current &&
@@ -528,7 +564,7 @@ export function useQuickRecord() {
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: setUpRecording only uses refs and the callbacks below
   const start = useCallback(
-    async (source: "shortcut" | "float" = "shortcut"): Promise<void> => {
+    async (source: "shortcut" | "float" = "shortcut", hold?: Hold): Promise<void> => {
       if (busyRef.current) return;
       busyRef.current = true;
       setResult(null);
@@ -548,6 +584,12 @@ export function useQuickRecord() {
         return;
       }
 
+      // stop() and cancel() do nothing before this point
+      if (hold?.isReleased()) {
+        await endSession({ result: null, notice: null });
+        return;
+      }
+
       // Reset state
       chunkPromisesRef.current = [];
       completedTextsRef.current = new Map();
@@ -555,6 +597,7 @@ export function useQuickRecord() {
       rawTextRef.current = "";
       durationRef.current = 0;
       isPausedRef.current = false;
+      isHeldRef.current = hold !== undefined;
       cancelledRef.current = false;
       failureRef.current = null;
       missingMicRef.current = null;

@@ -18,6 +18,7 @@ export function AccessibilityDialog({
   onDismiss,
 }: Readonly<AccessibilityDialogProps>) {
   const shortcut = useSettingsStore((s) => shortcutToBadges(s.dictationShortcut).join(""));
+  const press = useSettingsStore((s) => (s.shortcutMode === "hold" ? "Hold" : "Press"));
 
   return (
     <Dialog
@@ -36,7 +37,9 @@ export function AccessibilityDialog({
             >
               Swor can paste for you now
             </h2>
-            <p className="mt-1 text-body text-ink-2">Press {shortcut} in any app to dictate.</p>
+            <p className="mt-1 text-body text-ink-2">
+              {press} {shortcut} in any app to dictate.
+            </p>
           </div>
         </div>
       ) : (
@@ -44,7 +47,7 @@ export function AccessibilityDialog({
           <h2 id="accessibility-title" className="text-[15px] font-semibold leading-snug text-ink">
             Let Swor paste for you
           </h2>
-          {prompt?.phase === "explain" ? <Explanation shortcut={shortcut} /> : null}
+          {prompt?.phase === "explain" ? <Explanation shortcut={shortcut} press={press} /> : null}
           {prompt?.phase === "steps" || prompt?.phase === "still-missing" ? (
             <Steps pane={prompt.pane} />
           ) : null}
@@ -68,7 +71,7 @@ export function AccessibilityDialog({
   );
 }
 
-function Explanation({ shortcut }: Readonly<{ shortcut: string }>) {
+function Explanation({ shortcut, press }: Readonly<{ shortcut: string; press: string }>) {
   return (
     <div className="mt-1 space-y-2 text-body text-ink-2">
       <p>
@@ -76,7 +79,9 @@ function Explanation({ shortcut }: Readonly<{ shortcut: string }>) {
         blocks that until you allow it.
       </p>
       <p>Without access, Swor copies the text and you paste it yourself.</p>
-      <p>Recording hasn’t started. Press {shortcut} again when you’re ready.</p>
+      <p>
+        Recording hasn’t started. {press} {shortcut} again when you’re ready.
+      </p>
     </div>
   );
 }

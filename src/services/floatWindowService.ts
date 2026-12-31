@@ -21,6 +21,8 @@ export interface FloatConfig {
   textColor: string;
   /** Keys that start a recording, ready to display. Empty when no shortcut is set. */
   shortcut: string[];
+  /** Whether those keys are held while speaking. */
+  holds: boolean;
   /** Whether the float stays on screen when idle. */
   alwaysShow: boolean;
   /** Whether stopping pastes the text rather than only copying it. */
@@ -100,7 +102,7 @@ export async function showFloatNotice(notice: FloatNotice): Promise<void> {
 function isInTauri(): boolean {
   const w = globalThis.window as unknown as Record<string, unknown> | undefined;
   if (!w) return false;
-  return w["__TAURI_INTERNALS__"] !== undefined || w["__TAURI__"] !== undefined;
+  return w.__TAURI_INTERNALS__ !== undefined || w.__TAURI__ !== undefined;
 }
 
 /** Hold a latency-critical activity so background timers keep firing while recording. */
