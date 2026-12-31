@@ -10,8 +10,8 @@ The floating volume window is a small always-on-top pill that appears during qui
 
 ```
 1. User presses the shortcut (default Alt+D) or the mic button of the idle float
-2. checkBackgroundSTTReady(): if transcription can't work (browser speech
-   recognition selected, missing key/endpoint, no on-device model), show why, stop here
+2. checkBackgroundSTTReady(): if transcription can't work (missing key,
+   endpoint or model, no on-device model), show why, stop here
 3. beginRecordingActivity(): latency-critical NSActivity (no timer throttling)
 4. Capture document.activeElement (paste-at-origin target if Swor is focused)
 5. saveFocus({ fromFloat, inTextField }): chooses the paste target (table below):
@@ -28,7 +28,8 @@ The floating volume window is a small always-on-top pill that appears during qui
     - Self  -> hideVolumeFloat() + insert text directly into the focused field
                (native value setter + input event; no clipboard, no Cmd+V)
     - External -> copyAndPaste(): clipboard.writeText() then hide_and_paste()
-               (hide float + restore focus + Cmd+V)
+               (hide float + restore focus + Cmd+V). With "Keep transcription in
+               clipboard" off, it puts the text that was copied before back 1s later
 13. Save to history (if auto-save enabled)
 14. endSession(): show the notice or return the float to idle/hidden; then
     exitRecordingKeepalive() + endRecordingActivity()
@@ -72,8 +73,7 @@ Text lands wherever the cursor was when recording started (`choose_paste_target`
 - **Another app:** clipboard → restore focus if it was lost → Cmd+V (Rust).
 
 `save_focus` returns a boolean (`isSelf`) so the JS layer can branch. The
-self path never touches the clipboard, so it can't wipe a pasted-and-cleared
-clipboard on failure.
+self path only touches the clipboard when there is no field to insert into.
 
 > The Notes page also has its own mic button (`useNoteRecording`) that inserts
 > directly via an `onText` callback, the simplest path for in-note dictation.
@@ -215,7 +215,6 @@ The names and payload types live in `services/floatWindowService.ts` (`FloatEven
 | Command | Purpose |
 |---------|---------|
 | `save_focus(from_float, in_text_field) -> bool` | Chooses the paste target. Returns `true` for Swor's own field; else stores the app's PID and returns `false` |
-| `restore_focus()` | Re-activates the saved PID app |
 | `keep_float_from_activating(app)` | Called once at setup, macOS only: clicks on the float leave the active app alone |
 | `start_frontmost_tracker()` | Spawns a background thread that records the last non-Swor frontmost app PID every 250ms (`LAST_EXTERNAL_PID`); called once at setup |
 | `begin_recording_activity()` | Holds a latency-critical `NSActivity` so background timers (volume, silence, chunk rotation) are not throttled/coalesced during a recording session |
@@ -226,7 +225,7 @@ The names and payload types live in `services/floatWindowService.ts` (`FloatEven
 | `hide_float_window(app)` | Restores the normal size, saves the position, hides the window, emits `float-hidden`. Does nothing if already hidden |
 | `expand_float_window(app, width, height)` | Grows the float for a notice (logical px) and remembers its place |
 | `collapse_float_window(app)` | Undoes `expand_float_window` |
-| `hide_dock_icon(app)` | Sets window `alpha=0` + click-through (kept **on-screen**, not off-screen) + removes Dock icon + begins NSProcessInfo activity to prevent App Nap |
+| `hide_dock_icon(app)` | Sets window `alpha=0` + click-through (kept **on-screen**, not off-screen) + restores a minimized window, which nobody sees because it is invisible by then + removes Dock icon + begins NSProcessInfo activity to prevent App Nap |
 | `show_main_window(app)` | Brings the main window to the front, leaving tray-hidden mode if needed. Keeps the position of a window that was only in the background |
 | `show_dock_icon(app)` | Restores window alpha + mouse events + position + Dock icon + ends background activity |
 
@@ -275,11 +274,12 @@ Key facts:
 
 ### Minimize handling
 
-A real macOS minimize (yellow button) miniaturizes the window → WebKit suspends
-it → dictation freezes. There is no `onMinimizeRequested` event in Tauri v2, so
-`useSystemSettings` polls `isMinimized()` whatever the settings and converts a
-minimize into `unminimize()` + `hide_dock_icon()` (tray-hide keeps the webview
-alive). With **Run in background** on, the close (red) button goes to the tray too.
+A real macOS minimize (yellow button) miniaturizes the window. WebKit then treats
+its page as hidden and slows timers to one tick a second, which breaks dictation.
+There is no `onMinimizeRequested` event in Tauri v2, so `useSystemSettings` polls
+`isMinimized()` whatever the settings and calls `hide_dock_icon()`. That makes the
+window invisible first and then restores it, so its page counts as visible again.
+With **Run in background** on, the close (red) button goes to the tray too.
 
 ## macOS Transparency
 
@@ -298,15 +298,16 @@ Getting a truly borderless transparent window on macOS requires all of:
 ### shortcutService.ts
 
 ```typescript
-export const DEFAULT_SHORTCUT = "Alt+D"
-
-registerDictationShortcut(shortcut, onTrigger)
+// rejects with a reason for the user if the system refuses the shortcut
+registerDictationShortcut(shortcut, onTrigger): Promise<void>
 unregisterDictationShortcut(shortcut)
 // external targets only; rejects if the clipboard write failed
-copyAndPaste(text): Promise<{ result: "pasted" } | { result: "copied", reason: string }>
+copyAndPaste(text, keepInClipboard): Promise<{ result: "pasted" } | { result: "copied", reason: string }>
 ```
 
-Shortcut can be customized in Settings -> Preferences. Re-registered whenever the setting changes.
+Shortcut can be customized in Settings -> Preferences. Re-registered whenever the setting changes. `AppLayout` keeps the reason for a refusal in `shortcutStore`, which Preferences shows.
+
+`src/lib/shortcut.ts` has the default (`DEFAULT_SHORTCUT`), turns key presses into shortcuts and shortcuts into key symbols. On macOS, Command is saved as `CommandOrControl` and Control as `Control`. Function keys work without a modifier. macOS only supports F1 to F20 as global shortcuts.
 
 ### Accessibility Permission (macOS)
 
@@ -367,8 +368,7 @@ The check doesn't cover it; a refusal is reported by the float notice.
 
 - **Window border on macOS:** Mostly fixed with `clearColor` + `shadow: false`. May appear faintly on some macOS versions.
 - **Paste reliability:** Using osascript. If issues persist, next step is `CGEventPost` via `core-graphics` crate.
-- **Auto-stop threshold:** `SILENCE_THRESHOLD = 0.01` in useQuickRecord.ts may need tuning.
+- **Auto-stop threshold:** `SILENCE_THRESHOLD = 0.01` in audioRecorderService.ts may need tuning. Chunking uses it too.
 - **Recording into another app after Swor was minimized** doesn't start reliably. It works while Swor is in the foreground or behind another app.
-  - Likely cause: WebKit suspends a miniaturized window's page, even when the reroute above catches it shortly after. The global shortcut's JS callback then never runs.
-  - Already tried: the minimize reroute, the session-long `NSActivity`, the keepalive overlay and keeping the tray-hidden window at floating level.
-  - Ideas: handle the shortcut in Rust, move the recording pipeline into the float's webview or stop the window from miniaturizing at the `NSWindow` level.
+  - A cause that is fixed: the page wasn't allowed to call `unminimize()`, so the reroute above failed silently and the window stayed minimized. `hide_dock_icon()` now does it in Rust. Whether that solves the issue has not been confirmed in the app yet.
+  - Ideas if it doesn't: handle the shortcut in Rust, move the recording pipeline into the float's webview or stop the window from miniaturizing at the `NSWindow` level.

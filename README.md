@@ -16,7 +16,7 @@ Swor transcribes your voice, removes filler words, fixes errors and can rewrite 
 - **Quick record:** press a global shortcut (`Alt+D`, Option+D on macOS) in any app, speak and the text is pasted where your cursor was
 - **Floating pill:** a small always-on-top window shows the recording and has pause, stop and discard buttons
 - **AI cleanup:** removes filler words, fixes errors and adds punctuation. You can edit the prompt or add your own actions
-- **Tones:** Casual, Formal, Email, SMS, Pure Bangla, To English, Expand and Simplify
+- **Tones:** Casual, Formal, Email, SMS, Pure Bangla, To English, Expand and Simplify. Edit them or add your own. Swor starts with No tone, which keeps your own style
 - **Languages:** starts with English. Add any language Whisper accepts or a custom code
 - **Notes:** write or dictate notes and sort them into folders
 - **History:** search your last 100 transcripts, stored on your computer
@@ -31,10 +31,9 @@ AI cleanup and tones need a provider with an API key or your own server, such as
 | On-device ([TinyASR](https://huggingface.co/TelegramMessenger/TinyASR), default) | No | Yes, after downloading a model (32 to 36 MB, plus 6 MB once) | English, Spanish, Italian, Portuguese and Bangla | Nothing |
 | OpenAI | Yes | No | What the model supports | Audio, to OpenAI |
 | Groq | Yes | No | What the model supports | Audio, to Groq |
-| Custom endpoint | If your server asks for one | If the server runs on your computer | What the model supports | Audio, to the server you enter |
-| Browser speech (fallback) | No | Not guaranteed | Depends on the system | Audio may go to the vendor of the system's speech service |
+| Custom endpoint (not Ollama) | If your server asks for one | If the server runs on your computer | What the model supports | Audio, to the server you enter |
 
-Browser speech is not a choice in Settings. Swor uses it when the custom transcription endpoint is a local Ollama, which can't transcribe audio.
+Ollama works for AI cleanup but not for transcription, because it doesn't read the audio formats Swor records.
 
 ## Platforms
 
@@ -79,13 +78,14 @@ Without the paste permission, Swor copies the text and you paste it yourself.
 
 When you run `npm run tauri dev`, macOS gives these permissions to the terminal or IDE that started Swor. Allow that app instead.
 
-**Known issue:** quick record may not start after you minimize the Swor window. Leave the window open behind other apps instead.
+**Minimizing** the window hides Swor in the menu bar. Click its icon there to reopen the window. **Known issue:** quick record may not start reliably after that. If it doesn't, leave the window open behind other apps instead.
 
 ## Privacy
 
 - **No Swor server:** Swor has no account and no backend. Requests go straight from your computer to the provider you selected.
 - **On-device transcription** sends nothing. Downloading a model contacts Hugging Face.
 - **Cloud transcription** sends audio only to the provider selected for transcription.
+- **Model lists:** Settings asks the provider you selected which models it has, using your key.
 - **AI cleanup** sends text only to the provider selected under Settings → Intelligence, even when transcription is on-device.
 - **Stored on your computer:** settings, API keys, history, notes and models are in the app data folder (`~/Library/Application Support/app.swor.dictate` on macOS). API keys are **not encrypted** there. Settings exports contain them too, so don't share those files.
 

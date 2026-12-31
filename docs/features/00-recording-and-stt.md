@@ -13,8 +13,7 @@ Swor supports multiple STT (speech-to-text) providers. Users choose their provid
 | **On-device** | TinyASR (Zipformer, runs in the Rust process) | Free | Offline use, privacy. The default for new installs. Runs only in the desktop app |
 | **OpenAI** | gpt-4o-mini-transcribe | Pay per minute | Best accuracy |
 | **Groq** | Whisper Large v3 Turbo | Free tier | Fast, accurate. The default in browser dev mode |
-| **Custom** | Any endpoint with an OpenAI-compatible `/v1/audio/transcriptions` | Varies | Self-hosted Whisper servers |
-| **Device** | Web Speech API (built into the webview or browser) | Free | Fallback only, see [Device STT](#device-stt-web-speech-api) |
+| **Custom** | Any endpoint with an OpenAI-compatible `/audio/transcriptions` | Varies | Self-hosted Whisper servers. [Ollama doesn't work](#ollama) |
 
 ### Default provider
 
@@ -26,10 +25,10 @@ Settings store fields:
 
 ```typescript
 interface STTConfig {
-  provider: "device" | "openai" | "groq" | "custom" | "local"
-  apiKey?: string
-  model?: string
-  endpoint?: string       // custom only
+  provider: "openai" | "groq" | "custom" | "local"
+  apiKey: string          // empty for on-device, like model and endpoint
+  model: string
+  endpoint: string        // custom only
   language: string        // a language code or "auto"
   languages: SavedLanguage[]  // the user's languages
 }
@@ -41,9 +40,11 @@ interface STTConfig {
 |----------|----------|
 | OpenAI | `POST https://api.openai.com/v1/audio/transcriptions` |
 | Groq | `POST https://api.groq.com/openai/v1/audio/transcriptions` |
-| Custom | `POST {customEndpoint}/v1/audio/transcriptions` (a trailing `/v1` in the setting is fine) |
+| Custom | `POST {customEndpoint}/audio/transcriptions` |
 
-Audio only ever goes to the selected provider. `transcribeChunk` gets its URL and key from `resolveProvider` (`src/lib/providerSetup.ts`), as [text cleanup](01-ai-text-cleanup.md#when-cleanup-is-not-set-up) does. It rejects without sending anything when a cloud key is missing or a custom endpoint is blank or not a full `http://` or `https://` URL. `describeSTTProblem(config, models)` gives the reason up front, including a [language](05-multi-language.md#status-per-engine) the engine can't handle; the Record page, Notes and quick record check it before recording starts.
+A custom endpoint is the exact base URL, as for cleanup. It usually ends in `/v1`. Older versions added `/v1` when it was missing, so an endpoint saved or exported by one gets it once, unless it already has a version in its path.
+
+Audio only ever goes to the selected provider. `transcribeChunk` gets its URL, key and model from `resolveProvider` (`src/lib/providerSetup.ts`), as [text cleanup](01-ai-text-cleanup.md#when-cleanup-is-not-set-up) does. It rejects without sending anything when a cloud key is missing, a custom endpoint is blank, not a full `http://` or `https://` URL or a local [Ollama](#ollama) or a custom endpoint has no model. `describeSTTProblem(config, models)` gives the reason up front, including a [language](05-multi-language.md#status-per-engine) the engine can't handle; the Record page, Notes and quick record check it before recording starts.
 
 All use the same OpenAI-compatible multipart form format:
 
@@ -57,21 +58,17 @@ Headers:
   Authorization: Bearer <api-key>
 ```
 
+### Ollama
+
+Ollama's `/v1/audio/transcriptions` reads WAV and MP3 audio. Swor records WebM or MP4, so Ollama can't transcribe its recordings. A custom endpoint that is a local Ollama counts as not set up: "Ollama can't transcribe Swor's recordings. Choose another engine in Settings → Transcription."
+
+`isLocalOllama` (`src/lib/providerSetup.ts`) goes by the URL alone: port 11434 on `localhost`, `127.0.0.1`, `[::1]` or `0.0.0.0`. Local speech servers on other ports work. An Ollama on another port or computer isn't recognised, so recording starts and the server's error is shown. A speech server on local port 11434 has to move to another port.
+
+Ollama works for [text cleanup](01-ai-text-cleanup.md).
+
 ### STT Models
 
-**Groq:**
-| Model | Notes |
-|-------|-------|
-| `whisper-large-v3-turbo` | 216x real-time speed (recommended) |
-| `whisper-large-v3` | High accuracy |
-| `distil-whisper-large-v3-en` | Lightweight, English only |
-
-**OpenAI:**
-| Model | Notes |
-|-------|-------|
-| `gpt-4o-mini-transcribe` | Fast, affordable (default) |
-| `gpt-4o-transcribe` | Best accuracy |
-| `whisper-1` | Legacy stable |
+The models to choose from come from the provider itself, see [Model Lists](02-settings.md#model-lists). New installs start with `gpt-4o-mini-transcribe` for OpenAI and `whisper-large-v3-turbo` for Groq. Recording never asks for a list of models.
 
 ---
 
@@ -102,35 +99,7 @@ The first download also fetches Silero VAD and the tinylid language-ID model (~6
 
 **Commands:** `asr_list_models`, `asr_download_model` (emits `asr-download-progress`), `asr_delete_model`, `asr_check_ready` (is a model installed for this language? same errors as `asr_transcribe`, loads nothing), `asr_transcribe`.
 
-The Whisper hallucination filter and the 429 retry do not apply to this provider.
-
----
-
-## Device STT (Web Speech API)
-
-Settings has no option for this engine. It is used in two cases:
-
-- The custom transcription endpoint is a local Ollama (`localhost:11434`), which can't transcribe audio. The Record page says so.
-- Settings saved or exported by an older version have `sttEngine: "device"`.
-
-The webview or browser decides where recognition runs. It may send audio to its vendor.
-
-How it works:
-
-- Uses `SpeechRecognition` / `webkitSpeechRecognition`
-- `continuous: true`: keeps listening until user stops
-- `interimResults: true`: shows live partial results while speaking (Record page only)
-- Language mapping: `Auto` -> browser default, otherwise the BCP-47 tag in the [catalog](05-multi-language.md#data)
-- The Record page asks for the microphone first, to show a clear error when access is denied. It releases it at once, because recognition opens its own
-- Ending a recording detaches the recognizer before aborting it, so its `onend` can't restart it
-- Auto-restarts on silence (Web Speech API stops after pauses)
-- Not available in background/quick-record mode
-
-### Limitations
-
-- Bangla support is unreliable in most browsers
-- Auto-detect defaults to English for device STT
-- Quality varies by browser and OS
+The Whisper hallucination filter, the timeout and the retry do not apply to this provider.
 
 ---
 
@@ -142,9 +111,11 @@ Handles recording and chunking, independent of STT provider:
 
 - **MediaRecorder** with mime priority: `audio/webm;codecs=opus` > `audio/mp4` > `audio/webm`
 - **Time-based chunks:** Every 30 seconds by stopping and restarting the recorder, so that each chunk is a complete file
-- **Silence-based chunks:** Volume below threshold for 1.5 seconds triggers a chunk
+- **Silence-based chunks:** Silence for 1.5 seconds after speech triggers a chunk
 - **Volume detection:** `AudioContext` + `AnalyserNode`, sampled every 100ms
-- **Volume level callback:** `onVolumeLevel(level)`, used by the Record screen's [level meter](#level-meter) and the float window visualizer
+- **Silence:** an RMS below `SILENCE_THRESHOLD`. This is the only definition of silence. Quick record's auto-stop and the hallucination filter use it too
+- **Chunks:** `{ blob, index, hasSound }`. `hasSound` is false when the whole chunk was silent
+- **Volume level callback:** `onVolumeLevel(level, isSilent)`, used by the Record screen's [level meter](#level-meter) and the float window visualizer
 
 ### Chunk Processing
 
@@ -152,40 +123,47 @@ Handles recording and chunking, independent of STT provider:
 2. Results stream to the UI progressively
 3. On stop, `Promise.allSettled` waits for all pending chunks
 4. Results are joined **in order** to produce the final raw text
-5. Failed chunks (after one retry) add no text to the transcript. The main recording page marks the chunk as failed and shows the reason. The transcript page repeats it (see [When a chunk fails](#when-a-chunk-fails)). Quick record [shows the reason](03-floating-volume-window.md#when-something-goes-wrong) when it ends
+5. Failed chunks add no text to the transcript. The main recording page marks the chunk as failed and shows the reason. The transcript page repeats it (see [When a chunk fails](#when-a-chunk-fails)). Quick record [shows the reason](03-floating-volume-window.md#when-something-goes-wrong) when it ends
+
+### Record Screen
+
+One line at the top names the engine, language, tone and actions in every state. The engine opens Settings → Transcription. The others open their menus. Engine names come from `src/lib/engines.ts`. Below it the screen has two states:
+
+- **Idle:** the start button in the middle, with the dictation shortcut under it. When transcription isn't set up, the button turns grey and the reason, with the button that fixes it, takes the place of the shortcut. The text of the last recording stays at the bottom, with a button that opens its transcript.
+- **Recording:** the text, from the top of the screen, with the controls in a dark pill at the bottom (`RecordDock.tsx`): cancel, state, level, time, pause and stop. The pill has the parts and the look of the [floating pill](03-floating-volume-window.md). It stays while the last parts are transcribed, until the transcript opens.
+
+`LiveTranscript.tsx` shows the text. An amber caret follows the last delivered text. It blinks while more text can arrive and stands still when paused or with `prefers-reduced-motion`. New text scrolls into view unless the user scrolled up. Only the new part is announced to screen readers.
+
+`useHandoff.ts` moves the start button into the stop button's place and back on cancel with one 180 ms transform. It also passes on the keyboard focus. With `prefers-reduced-motion` nothing moves.
+
+**Space** starts and stops while nothing has the focus and no menu or dialog is open. There is no key for cancelling, because it can't be undone.
 
 ### Chunk Status UI
 
-The transcript card on the Record screen has a progress strip: one segment per chunk (pending, done, failed) and a sentence such as "2 of 3 parts transcribed, 1 failed". The reason for a failure appears below the card.
+While a part is being transcribed or after one has failed, a line above the pill shows one segment per chunk (pending, done, failed) and a sentence such as "2 of 3 parts transcribed, 1 failed". It appears after 400 ms, so quick parts don't flash. The reason for a failure appears above that line.
 
 ### Level Meter
 
-While recording, the transcript card's header shows the last 4.5 seconds of microphone level beside the timer: a flat dotted line in silence, still and grey when paused, absent in every other state. With `prefers-reduced-motion` it is a still row of bars that lights up with the level.
+While recording, the pill shows the last 4.5 seconds of microphone level: a flat dotted line in silence, still and dimmed when paused, absent in every other state. With `prefers-reduced-motion` it is a still row of bars that lights up with the level.
 
 - `useRecording` returns `subscribeToLevel(listener)`. The level is never React state, so it causes no renders.
-- `LevelMeter.tsx` draws it with `src/lib/levelHistory.ts`, which the [floating pill](03-floating-volume-window.md) also uses. Changes there affect both.
-- Browser speech recognition has no meter: it reports no level. Opening a second microphone stream beside it could disturb recognition.
-
-### Active Engine
-
-The strip above the transcript card shows engine, language, tone and actions. The engine cell opens Settings → Transcription. Names come from `src/lib/engines.ts`.
+- `LevelMeter.tsx` draws it with `src/lib/levelHistory.ts`, which the floating pill also uses. Changes there affect both.
 
 ---
 
 ## Recording Flow (Main Page)
 
-1. User taps mic button
+1. User clicks the start button or presses Space
 2. Determine STT provider from settings. If it isn't set up (`setupProblem` in `useRecording`), stop here
 3. Request mic permission (show error if denied)
-4. If device: start Web Speech API
-5. If API: start MediaRecorder with chunking, send chunks in parallel
-6. Show live transcript + chunk status
-7. User taps mic again to stop
-8. Navigate to `/transcript/:id` with raw text
+4. Start MediaRecorder with chunking, send chunks in parallel
+5. Show live transcript + chunk status
+6. User clicks stop or presses Space
+7. Navigate to `/transcript/:id` with raw text
 
 ### Cancel
 
-A "Cancel" button appears beside the stop button during recording. Clicking it:
+The pill has a cancel button (×) at its left end during recording. Clicking it:
 - Stops recording immediately
 - Clears all transcript text
 - Resets timer and chunk status
@@ -202,15 +180,21 @@ The microphone prompt can stay open for a while. Each start has an `AbortControl
 
 | Error | Behavior |
 |-------|----------|
-| No API key or a custom endpoint that is blank or not a full URL | Recording doesn't start and nothing is sent. Record page: the reason, with a button that opens Settings → Transcription. Notes: warning above the toolbar. Quick record: notice before recording starts |
+| No API key, no model for a custom endpoint or an endpoint that is blank, not a full URL or a local Ollama | Recording doesn't start and nothing is sent. Record page: the reason, with a button that opens Settings → Transcription. Notes: warning above the toolbar. Quick record: notice before recording starts |
 | No on-device model for the language, a language the engine can't handle or one no longer in the user's list | Recording doesn't start, as above. The button opens the Settings section that fixes it |
 | 401 Unauthorized | "Groq didn't accept your API key. Check it in Settings → Transcription." |
-| 429 Rate limit | Wait 2s, retry once automatically, then report the rate limit, usage limit or used-up quota |
+| 429 Rate limit | [Retried once](#timeout-and-retry), then report the rate limit, usage limit or used-up quota |
 | Other HTTP errors | A plain sentence from `src/lib/apiError.ts`, shared with [text cleanup](01-ai-text-cleanup.md#error-handling) |
-| Chunk failed after retry | Skip, mark as ✗, continue with other chunks. The transcript page shows the reason. Quick record: paste the rest, show the reason |
+| Chunk failed | Skip, mark as ✗, continue with other chunks. The transcript page shows the reason. Quick record: paste the rest, show the reason |
 | Network error | "Couldn't reach Groq. Check your internet connection." For a custom endpoint: check that it's running and its URL |
+| No answer in time | "Groq didn't respond in time. Try again in a few minutes." For a custom endpoint: "Your custom endpoint didn't respond in time. Check that it's running properly, then try again." |
 | Mic permission denied | "Microphone access denied. On macOS open System Settings → Privacy & Security → Microphone and allow this app." |
-| Browser not supported | "Your browser doesn't support voice recording. Please use Chrome or Edge." |
+
+### Timeout and retry
+
+A request has 15 seconds to connect and 120 seconds in total, reading the reply included.
+
+`transcribeChunk` is the only place that retries. It tries once more after 2 seconds, only when that can help: no connection, a timeout, 429 or 5xx. Any other error, such as a wrong key, is reported at once.
 
 ### When a chunk fails
 
@@ -225,4 +209,11 @@ The failure lives in memory only. It is not part of `Transcript`, so a transcrip
 
 ## Hallucination Filtering
 
-Whisper sometimes invents phrases for silence. `removeWhisperHallucinations` in `sttService.ts` drops such a phrase when it is all a chunk contains, for example "Thank you.", "Thanks for watching." or "ধন্যবাদ।". The same words inside real speech are kept. The list is `WHISPER_HALLUCINATIONS` and has English and Bangla phrases only.
+Whisper sometimes invents phrases for silence, such as "Thank you." or "Thanks for watching.". `transcribeChunk` drops one only when all of this is true:
+
+- The model's name contains "whisper"
+- The recorder heard nothing louder than silence in the whole chunk, so a phrase that was spoken is always kept
+- The phrase is all the chunk contains
+- The phrase belongs to the chosen language. With Auto-detect, any language in the list counts
+
+The phrases are in `src/lib/whisperHallucinations.ts`, by language. There are English and Bangla ones only.

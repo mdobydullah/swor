@@ -26,7 +26,7 @@ A separate flow for "record anywhere and paste" without leaving the current app:
 - Pressing the shortcut again also stops recording
 - The float window has pause, stop and discard buttons
 - Falls back to clipboard copy if macOS's Accessibility permission is not granted (explained once, on the first shortcut press without it)
-- Works with On-device, OpenAI, Groq and Custom. Browser speech recognition isn't supported in the background
+- Works with every engine: On-device, OpenAI, Groq and Custom
 - When Swor's own text field has focus, the text is inserted there without the clipboard
 
 See [Floating Volume Window & Quick Record](../features/03-floating-volume-window.md).
@@ -47,13 +47,14 @@ See [Floating Volume Window & Quick Record](../features/03-floating-volume-windo
 
 ## Service Layer
 
-All external API calls live in `src/services/`. Components and stores never call APIs directly. The base URL always comes from `resolveProvider` in `src/lib/providerSetup.ts`, so a request can only go to the provider the user selected.
+All external API calls live in `src/services/`. Components and stores never call APIs directly. The base URL always comes from `src/lib/providerSetup.ts` (`resolveProvider` or `resolveServer` where no model is needed), so a request can only go to the provider the user selected.
 
 | Service | File | Purpose |
 |---------|------|---------|
 | **STT Dispatcher** | `sttService.ts` | Routes transcription to the correct provider based on settings |
 | **Local STT** | `localSttService.ts` | On-device models: download, delete, decode audio, transcribe |
 | **LLM Cleanup** | `llmService.ts` | Sends raw text to an LLM for cleanup and tone transformation |
+| **Models** | `modelService.ts` | Lists a provider's models, for Settings only |
 | **Audio Recorder** | `audioRecorderService.ts` | MediaRecorder wrapper with chunking, silence detection and volume levels |
 | **Storage** | `storageService.ts` | Transcript history (the newest 100) in Tauri Store |
 | **Notes Storage** | `notesStorageService.ts` | Notes and folders in Tauri Store |
@@ -62,13 +63,14 @@ All external API calls live in `src/services/`. Components and stores never call
 | **Float Window** | `floatWindowService.ts` | Show/hide the volume-float window |
 | **Permissions** | `permissionService.ts` | macOS Accessibility permission: check and request |
 | **App** | `appService.ts` | App version |
-| **HTTP Proxy** | `src/lib/http.ts` | Routes fetch calls through Rust in Tauri, through Vite proxy in browser |
+| **HTTP Proxy** | `src/lib/http.ts` | Routes fetch calls through Rust in Tauri, through Vite proxy in browser. Every request has a time limit |
 
 ### CORS Strategy
 
 | Context | How API calls are made |
 |---------|----------------------|
 | **Tauri app**, text cleanup | `invoke("http_post", ...)` -> Rust `reqwest` -> provider |
+| **Tauri app**, model lists | `invoke("http_get", ...)` -> Rust `reqwest` -> provider |
 | **Tauri app**, transcription | `fetch` from `@tauri-apps/plugin-http` (supports file uploads) -> provider |
 | **Browser dev** (`npm run dev`) | `fetch("/groq-api/...")` or `fetch("/openai-api/...")` -> Vite proxy -> provider |
 
@@ -112,9 +114,8 @@ Tauri commands exposed to the frontend:
 | `asr_list_models`, `asr_download_model`, `asr_delete_model` | `commands/asr.rs` | Manage on-device models |
 | `asr_check_ready`, `asr_transcribe` | `commands/asr.rs` | Transcribe on-device |
 | `check_accessibility_access`, `request_accessibility_access` | `commands/permissions.rs` | macOS paste permission |
-| `http_post` | `commands/http.rs` | Proxy HTTP POST through Rust (bypasses CORS) |
+| `http_get`, `http_post` | `commands/http.rs` | Proxy HTTP requests through Rust (bypasses CORS), with a time limit |
 | `save_focus` | `commands/window.rs` | Choose the paste target (Swor or another app) before showing the float |
-| `restore_focus` | `commands/window.rs` | Re-activate saved PID app |
 | `show_float_window` | `commands/window.rs` | Show + position the float window |
 | `hide_float_window` | `commands/window.rs` | Hide the float window |
 | `hide_and_paste` | `commands/paste.rs` | Atomic: hide float + restore focus + simulate Cmd+V |

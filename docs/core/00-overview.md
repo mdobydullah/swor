@@ -2,7 +2,7 @@
 
 ## What is Swor?
 
-Swor is a desktop voice dictation app. Speak and Swor transcribes your voice, cleans up filler words, fixes errors and rewrites the text in the tone you choose: casual, formal, email, SMS and more. A global shortcut does all of this from any app and pastes the result there.
+Swor is a desktop voice dictation app. Speak and Swor transcribes your voice, cleans up filler words, fixes errors and rewrites the text in the tone you choose: casual, formal, email, SMS and more or one you write yourself. A global shortcut does all of this from any app and pastes the result there.
 
 **Languages:** New installs start with English. Users add any language Whisper accepts or a custom code. See [Multi-Language Support](../features/05-multi-language.md).
 
@@ -22,7 +22,7 @@ Swor is a desktop voice dictation app. Speak and Swor transcribes your voice, cl
 | **Icons** | Lucide React | Icon set |
 | **Animations** | Framer Motion | Menus, dialogs and toasts |
 | **State** | Zustand | Global app state |
-| **Async state** | TanStack Query v5 | On-device models, app version |
+| **Async state** | TanStack Query v5 | On-device models, provider model lists, app version |
 | **Routing** | TanStack Router | Type-safe routing |
 | **Validation** | Zod | API and backend responses |
 | **Audio** | MediaRecorder API | Recording in the webview |
@@ -69,6 +69,9 @@ swor/
 │   │   ├── apiError.ts           # Readable messages for API errors
 │   │   ├── languageCatalog.ts    # The languages Whisper accepts
 │   │   ├── languages.ts          # Language names, search, status per engine
+│   │   ├── settingsMigration.ts  # Settings from older versions
+│   │   ├── settingsSchema.ts     # What an imported setting may be
+│   │   ├── shortcut.ts           # Shortcut names, capture and key symbols
 │   │   └── constants.ts          # API URLs, default cleanup prompt
 │   └── styles/globals.css        # Tailwind v4 theme + CSS variables
 ├── src-tauri/                    # Rust / Tauri backend
@@ -81,7 +84,7 @@ swor/
 │   │       ├── paste.rs          # Paste into the target app
 │   │       ├── permissions.rs    # macOS paste permission
 │   │       ├── window.rs         # Float, focus, tray, keeping the webview alive
-│   │       └── audio.rs, storage.rs # Placeholders
+│   │       └── storage.rs        # Placeholder
 │   ├── capabilities/             # Permissions per window
 │   ├── Cargo.toml
 │   └── tauri.conf.json
@@ -94,7 +97,7 @@ swor/
 
 ## Key Concepts
 
-- **BYOK (Bring Your Own Key):** Swor is free. For cloud engines, users provide their own API keys for OpenAI, Groq or any OpenAI-compatible provider.
+- **BYOK (Bring Your Own Key):** Swor is free and open source. For cloud engines, users provide their own API keys for OpenAI, Groq or any OpenAI-compatible provider.
 - **On-device STT:** The default. Transcribes offline after a one-time model download.
 - **API STT:** Transcription through OpenAI, Groq or a custom endpoint.
 - **AI cleanup:** An optional LLM pass that removes filler words, fixes errors and applies a tone.

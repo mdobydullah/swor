@@ -13,7 +13,7 @@ See [docs/core/00-overview.md](docs/core/00-overview.md) for the full tech stack
 ## Key Architecture Rules
 
 - All API calls in `src/services/` only, never in components or stores
-- Requests only go to the provider the user selected. `resolveProvider` in `src/lib/providerSetup.ts` is the only source of a base URL. Never add a default or fallback provider
+- Requests only go to the provider the user selected. `resolveServer` in `src/lib/providerSetup.ts`, which `resolveProvider` builds on, is the only source of a base URL. Never add a default or fallback provider
 - **Zod** to validate JSON from external APIs and on-device commands
 - **TanStack Query** for async operations, never raw fetch in components
 - **Zustand** with persist middleware for state that survives restart
@@ -32,17 +32,19 @@ See [docs/core/00-overview.md](docs/core/00-overview.md) for the full tech stack
 
 | Service | File | Purpose |
 |---------|------|---------|
-| STT | `src/services/sttService.ts` | Routes transcription to on-device / OpenAI / Groq / custom / browser speech |
+| STT | `src/services/sttService.ts` | Routes transcription to on-device / OpenAI / Groq / custom. Owns the one retry policy |
 | Languages | `src/lib/languages.ts` | The user's languages, catalog and `getLanguageStatus` per engine. Never hardcode a language list |
+| Tones | `src/lib/tones.ts` | Built-in tones, `NO_TONE`, `getToneInUse` and validation. Never hardcode a tone list |
 | Local STT | `src/services/localSttService.ts` | On-device TinyASR: model download/delete, PCM decode, `asr_*` Tauri commands |
 | LLM | `src/services/llmService.ts` | Text cleanup via any OpenAI-compatible API |
+| Models | `src/services/modelService.ts` | A provider's own model list, for Settings only. Never add a list to a component: the offline fallback and the defaults are in `src/lib/fallbackModels.ts` |
 | Audio | `src/services/audioRecorderService.ts` | MediaRecorder + chunking + volume levels |
 | Storage | `src/services/storageService.ts` | History read/write (Tauri Store) |
-| Shortcut | `src/services/shortcutService.ts` | Global shortcut + clipboard + paste |
+| Shortcut | `src/services/shortcutService.ts` | Global shortcut + clipboard + paste. Key names and capture are in `src/lib/shortcut.ts` |
 | Float | `src/services/floatWindowService.ts` | Volume-float window show/hide |
 | Permissions | `src/services/permissionService.ts` | macOS Accessibility permission: check and request |
-| HTTP | `src/lib/http.ts` | CORS proxy (Rust in Tauri, Vite proxy in browser) |
-| Export/Import | `src/services/exportImportService.ts` | Settings & notes export (JSON) / import with native file dialogs |
+| HTTP | `src/lib/http.ts` | CORS proxy (Rust in Tauri, Vite proxy in browser) and `withTimeout` |
+| Export/Import | `src/services/exportImportService.ts` | Settings & notes export (JSON) / import with native file dialogs. Fields and their checks are in `src/lib/settingsSchema.ts`, old formats in `src/lib/settingsMigration.ts` |
 | Notes Storage | `src/services/notesStorageService.ts` | Notes & folders CRUD (Tauri Store + localStorage fallback) |
 
 ---
@@ -52,6 +54,7 @@ See [docs/core/00-overview.md](docs/core/00-overview.md) for the full tech stack
 | Context | How API calls work |
 |---------|-------------------|
 | Tauri app, text cleanup | `invoke("http_post")` -> Rust `reqwest` -> provider |
+| Tauri app, model lists | `invoke("http_get")` -> Rust `reqwest` -> provider |
 | Tauri app, transcription | `fetch` from `@tauri-apps/plugin-http` -> provider |
 | Browser dev (`npm run dev`) | `fetch("/groq-api/...")` -> Vite proxy -> API |
 
@@ -61,14 +64,14 @@ Detection: `window.__TAURI_INTERNALS__` or `window.__TAURI__`.
 
 ## Cleanup Prompt
 
-`DEFAULT_CLEANUP_PROMPT` in `src/lib/constants.ts`, with `{toneMode}` and `{language}` filled in by `llmService.ts`. Its wording is product behaviour: don't edit it in passing. Shared types such as `ToneMode` and `Transcript` are in `src/types/`.
+`DEFAULT_CLEANUP_PROMPT` in `src/lib/constants.ts`, with `{toneMode}` and `{language}` filled in by `llmService.ts`. Its wording is product behaviour: don't edit it in passing. Shared types such as `Tone` and `Transcript` are in `src/types/`.
 
 ---
 
 ## Technical Constraints
 
 - Audio chunks must be **under 25MB** (OpenAI limit)
-- Chunk on **30s intervals** or **1.5s of silence**
+- Chunk on **30s intervals** or **1.5s of silence**. These limits and the definition of silence live in `audioRecorderService.ts`
 - Always send `language` hint to STT API calls, except for Auto-detect
 - Record compressed audio (**opus** where available), never raw WAV
 - Skip LLM cleanup if text is **under 5 words**

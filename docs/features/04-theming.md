@@ -42,7 +42,7 @@ All values live in `src/styles/globals.css`. Colors are CSS variables, light in 
 
 | Utility | Use | Light | Dark |
 |---------|-----|-------|------|
-| `bg-canvas` | Page | `#ffffff` | `#17171c` |
+| `bg-canvas` | Page | `#fafafc` | `#17171c` |
 | `bg-panel` | Sidebar, toolbars | `#f5f5f8` | `#111115` |
 | `bg-raised` | Menus, toasts, controls | `#ffffff` | `#202027` |
 | `bg-field` | Inputs, settings groups | `#ffffff` | `#1c1c22` |
@@ -55,10 +55,13 @@ All values live in `src/styles/globals.css`. Colors are CSS variables, light in 
 | `text-accent-ink`, `bg-accent-subtle`, `border-accent-line` | Selection, links | `#4a4dd3`, `#eff0fe`, `#cfd0fa` | `#a9abff`, `#26263f`, `#40417a` |
 | `danger-*`, `warning-*`, `success-ink` | States, same pattern | | |
 | `ring` | Keyboard focus | `#5a5de8` | `#8d90ff` |
+| `--caret` (in `live-caret`) | The caret after live text on the Record screen, nothing else | `#c27a00` | `#ffb627` |
+
+The Record screen's pill is dark in both themes: `class="dark"` on an element gives everything inside it the dark values.
 
 Text meets 4.5:1 on every surface it is used on. `text-ink-3` is the lightest text allowed.
 
-**Type:** `text-caption` 11, `text-label` 12, `text-body` 13, `text-reading` 16, `text-title` 17, `text-timer` 22. Use `prose-text` for transcripts and notes: it sets the 27px line height Bangla needs. The font stack names a Bangla face for macOS, Windows and Linux.
+**Type:** `text-caption` 11, `text-label` 12, `text-body` 13, `text-reading` 16, `text-title` 17, `text-live` 19 (text on the Record screen). Use `prose-text` for transcripts and notes: it sets the 27px line height Bangla needs. The font stack names a Bangla face for macOS, Windows and Linux.
 
 **Shape:** `rounded-control` 7, `rounded-card` 10, `rounded-modal` 14. Heights `h-control` 30, `h-control-sm` 26. Shadows `shadow-control`, `shadow-overlay`, `shadow-modal`; only things that float get the last two.
 

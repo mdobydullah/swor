@@ -13,7 +13,7 @@ Settings opens as a centered modal dialog (not a full page). It uses a two-colum
 
 ### Left Sidebar (188px)
 
-Sections, grouped by spacing: Preferences / Transcription, Intelligence, Actions / Data, System / About. Settings opens on Preferences the first time, unless something links to another section. After that it opens on the last one used until the app restarts. Below 640px it becomes a row of icons.
+Sections, grouped by spacing: Preferences / Transcription, Intelligence, Actions, Tones / Data, System / About. Settings opens on Preferences the first time, unless something links to another section. After that it opens on the last one used until the app restarts. Below 640px it becomes a row of icons.
 
 The dialog and navigation are in `src/pages/SettingsPage.tsx`; each section is a file in `src/pages/settings/`.
 
@@ -27,7 +27,7 @@ The dialog and navigation are in `src/pages/SettingsPage.tsx`; each section is a
 |---------|---------|-------------|
 | Default Language | Dropdown: Auto-detect and the user's languages | `defaultLanguage` |
 | Languages | List with add, remove and reorder | `languages` |
-| Default Tone | Dropdown (8 tones) | `defaultToneMode` |
+| Default Tone | Dropdown: No tone and the enabled tones | `defaultToneMode` |
 | Theme | Segmented: Light / Dark / System | `theme` |
 | Dictation Shortcut | Keyboard badge + "Change" button | `dictationShortcut` |
 | Always show (floating widget) | Toggle | `alwaysShowFloatWidget` |
@@ -35,9 +35,13 @@ The dialog and navigation are in `src/pages/SettingsPage.tsx`; each section is a
 | Keep transcription in clipboard | Toggle | `keepInClipboard` |
 | Auto-save to history | Toggle, for shortcut recordings only | `autoSaveHistory` |
 
-**Languages:** "Add language" searches the catalog by English name, native name or code and ends with a custom code option. Reordering uses the same up and down buttons as Actions. The last language can't be removed. Removing the default language leaves it selected with a warning, because Swor doesn't change what the user dictates in by itself. See [Multi-Language Support](05-multi-language.md).
+**Languages:** "Add language" searches the catalog by English name, native name or code and ends with a custom code option. Reordering uses the same up and down buttons as Actions and Tones. The last language can't be removed. Removing the default language leaves it selected with a warning, because Swor doesn't change what the user dictates in by itself. See [Multi-Language Support](05-multi-language.md).
 
-**Shortcut customization:** "Change" waits for a key combination, then "Save" stores it. "Reset" restores the default, `Alt+D` (Option+D on macOS).
+**Defaults:** the default language and tone apply when the app launches and as soon as they are changed here. Otherwise the last choice on the Record screen or in Notes stays. If the default tone is turned off or deleted, a warning names the tone used instead.
+
+**Keep transcription in clipboard:** when off, the text the user had copied is put back one second after pasting. The dictated text stays on the clipboard if pasting failed, if there was no text to put back (such as a copied image) or if the user copied something else in the meantime.
+
+**Shortcut customization:** "Change" waits for a function key or a key together with a modifier, then "Save" stores it. On macOS, Command and Control are different keys. If the system refuses the shortcut, a warning below it says why. "Reset" restores the default, `Alt+D` (Option+D on macOS).
 
 ### Transcription
 
@@ -49,20 +53,16 @@ On-device lists the models with their size and a download or delete button. Mode
 
 Each cloud provider shows:
 - **API Key input**: password field with show/hide toggle, "Get key ->" link
-- **Model selector**: radio list with name, description and a "Default" or "Recommended" note
-- **Custom model input**: text field below the list for entering any model name
+- **Model**: the model in use. Opens the [list of the provider's models](#model-lists)
 
 **Custom provider** shows three fields:
-- Endpoint URL (placeholder: `https://api.openai.com/v1`)
+- Endpoint URL, the exact base URL (placeholder: `https://api.openai.com/v1`)
 - API key (optional, can stay empty for a local server)
-- Model name (placeholder: `whisper`)
+- Model, required, chosen from the [endpoint's own list](#model-lists) or typed
 
-**Incomplete setup:** a warning below the API key or Endpoint URL field says what is missing, for example "Add an endpoint URL to transcribe." It appears when a cloud provider has no key or when the custom endpoint is blank or not a full `http://` or `https://` URL. Intelligence shows the same, with "Until then, your text is kept as dictated." See [When Cleanup Is Not Set Up](01-ai-text-cleanup.md#when-cleanup-is-not-set-up).
+**Incomplete setup:** a warning below the API key, Endpoint URL or Model field says what is missing, for example "Add an endpoint URL to transcribe." It appears when a cloud provider has no key or when the custom endpoint is blank or not a full `http://` or `https://` URL or when the custom model is blank. Intelligence shows the same, with "Until then, your text is kept as dictated." See [When Cleanup Is Not Set Up](01-ai-text-cleanup.md#when-cleanup-is-not-set-up).
 
-Below custom fields, an **Ollama helper** section with:
-- Install link, pull command, auto-fill settings button
-
-Ollama only helps for Intelligence. It can't transcribe audio, so a local Ollama endpoint under Transcription makes the app fall back to [browser speech](00-recording-and-stt.md#device-stt-web-speech-api).
+A local Ollama endpoint gets the same kind of warning, because [Ollama can't transcribe Swor's recordings](00-recording-and-stt.md#ollama).
 
 ### Intelligence
 
@@ -72,20 +72,46 @@ There is no on/off switch here: cleanup runs when an [action](01-ai-text-cleanup
 
 Same layout as Transcription, with OpenAI, Groq and Custom. There is no on-device option.
 
+Below the custom fields, an **Ollama helper** has an install link, an example pull command and a button that fills in the settings. The models then come from Ollama like from any other endpoint.
+
+### Model Lists
+
+The model picker shows what the provider returns for `GET {baseUrl}/models`, under the exact names it uses. The request goes to the selected provider only, with the key saved for it. Swor adds no descriptions or recommendations.
+
+**When it asks:** when the provider's fields are shown and the key (OpenAI, Groq) or the endpoint (Custom) is saved. The answer is kept for 10 minutes, in memory only. "Refresh" asks again. Typing in a field sends nothing: fields save on blur. After the server in a custom endpoint changes while a key is saved, Swor waits until the list is opened or refreshed or a new key is saved, so a saved key doesn't reach another server unasked. Recording and cleanup never ask for models.
+
+**What it shows:** `/models` returns everything a provider has and rarely says what a model can do. `src/lib/modelList.ts` guesses from the name, plus the type or output kinds some servers add. For OpenAI it also hides the names of models that don't work with chat completions. A wrong guess hides a model from the first view only: "Show all" lists everything and any name can be typed. If no model seems to fit, all are shown.
+
+**A model the provider doesn't list** stays selected and gets the warning "Not in this provider's list". It may be retired. Swor never switches models by itself. A name without a tag matches Ollama's `:latest`.
+
+**When there is no list:** the reason is shown in plain words and any model name can still be typed. OpenAI and Groq then offer the short built-in list in `src/lib/fallbackModels.ts`, which also holds the defaults for new installs. It may be out of date.
+
 ### Actions
 
-The prompts that can run on a transcript, stored in `aiActions`. Users add, edit, reorder, turn off and delete them. The built-in "Text Cleanup" can't be deleted.
+The prompts that can run on a transcript, stored in `aiActions`. Users add, edit, reorder, turn off and delete them. The built-in "Text Cleanup" can't be deleted. An action whose prompt has no `{toneMode}` is marked with "Doesn't use the tone".
+
+### Tones
+
+The [writing styles](01-ai-text-cleanup.md#tones) an action can apply, stored in `tones`. The list works like Actions and shares its `EditableList` component.
+
+- **Add tone** adds a tone that is off until the user turns it on
+- **Name** must be unique and not empty. Until it is, the old name is kept
+- **Instruction** may be empty, with a warning that the model then only gets the name
+- **Reset to default** restores the name and instruction of a built-in tone. It only shows when they differ
+- Built-in tones can't be deleted. Any tone can be turned off, even all of them
+- ["No tone"](01-ai-text-cleanup.md#tones) is always available and not in the list
+- Fields save on blur and when the row or Settings closes
 
 ### Data
 
-See [Export / Import](07-export-import.md).
+See [Export / Import](07-export-import.md). A line below the buttons says that settings, API keys, notes and history are stored on this device.
 
 ### System
 
 | Setting | Control | Store Field | Purpose |
 |---------|---------|-------------|---------|
 | Launch at login | Toggle | `launchAtLogin` | Creates/removes macOS LaunchAgent via `tauri-plugin-autostart` |
-| Run in background | Toggle | `runInBackground` | Closing the window hides to menu bar instead of quitting |
+| Run in background | Toggle | `runInBackground` | Closing the window hides to menu bar instead of quitting. Minimizing always hides to the menu bar, whatever this says, see [Minimize handling](03-floating-volume-window.md#minimize-handling) |
 
 **Background mode behavior:** When "Run in background" is on and the user clicks the close button:
 1. Main window becomes invisible and click-through (alpha=0, still on screen). It is **not** hidden via `orderOut`, so WebKit keeps the JS context alive
@@ -99,7 +125,7 @@ See [Export / Import](07-export-import.md).
 ### About
 
 - App icon, name and version (`getVersion()` in the app, `package.json` in browser dev mode)
-- What it costs (nothing) and where keys, notes, audio and text go
+- That Swor is free and open source and where keys, notes, audio and text go.
 - Credit for TinyASR, with a link
 
 ---
@@ -107,11 +133,12 @@ See [Export / Import](07-export-import.md).
 ## Settings Store Fields
 
 ```typescript
-interface SettingsStore {
+interface Settings {
   // Preferences
   defaultLanguage: "auto" | string
   languages: { code: string; name?: string }[]  // name only for custom codes
-  defaultToneMode: ToneMode
+  defaultToneMode: string  // a tone's id
+  tones: Tone[]
   theme: "dark" | "light" | "system"
   dictationShortcut: string
   accessibilityExplained: boolean  // internal, never exported
@@ -124,7 +151,7 @@ interface SettingsStore {
 
   // Transcription
   transcriptionProvider: "openai" | "groq" | "custom" | "local"  // "local" = on-device TinyASR, the default for new installs
-  transcriptionModel: string
+  transcriptionModels: { openai: string; groq: string }
   openaiApiKey: string
   groqApiKey: string
   customTranscriptionEndpoint: string
@@ -133,7 +160,7 @@ interface SettingsStore {
 
   // Intelligence
   intelligenceProvider: "openai" | "groq" | "custom"
-  intelligenceModel: string
+  intelligenceModels: { openai: string; groq: string }
   aiActions: AIAction[]
   customIntelligenceEndpoint: string
   customIntelligenceApiKey: string
@@ -144,6 +171,8 @@ interface SettingsStore {
   runInBackground: boolean
 }
 ```
+
+Settings from older versions are brought to this shape when they are loaded or imported (`src/lib/settingsMigration.ts`). Fields that no longer exist are dropped at the next save.
 
 ---
 
@@ -161,6 +190,6 @@ interface SettingsStore {
 ## Design Details
 
 - Every setting is a `SettingsRow`: label and help on the left, control on the right. Related rows share a `SettingsGroup`.
-- Transcription and Intelligence share `ProviderFields.tsx` (key, model list, custom endpoint, Ollama helper).
-- Models are a radio list; "Default" and "Recommended" are plain text.
-- Deleting an action or an on-device model asks for confirmation.
+- Transcription and Intelligence share `ProviderFields.tsx` (key, custom endpoint) and `ModelField.tsx` (model picker). Only Intelligence shows its Ollama helper.
+- The model picker and "Add language" share `SearchList`: the search field keeps the focus and the arrow keys move through the list.
+- Deleting an action, a tone or an on-device model asks for confirmation.

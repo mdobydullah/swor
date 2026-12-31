@@ -149,10 +149,7 @@ The note editor's bottom bar includes a mic button powered by `useNoteRecording`
 
 This hook **reuses the same services** as the Recording page (`audioRecorderService`, `sttService`, `getSTTConfig`), so there is no duplicate recording logic.
 
-**Two STT modes** (auto-selected based on settings):
-
-1. **Device STT**: Web Speech API (`SpeechRecognition`), the [fallback engine](00-recording-and-stt.md#device-stt-web-speech-api)
-2. **On-device and API STT**: `audioRecorderService` chunks → `sttService.transcribeChunk()` → in-order flush
+Audio goes through `audioRecorderService` chunks → `sttService.transcribeChunk()` → in-order flush, for every engine.
 
 **Behavior:**
 - Appends transcript to existing note content (does not overwrite)

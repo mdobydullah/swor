@@ -18,27 +18,30 @@ POST {baseUrl}/chat/completions
 
 | Provider | Base URL | Default Model |
 |----------|----------|---------------|
-| **Groq** | `https://api.groq.com/openai/v1` | `llama-3.3-70b-versatile` |
+| **Groq** | `https://api.groq.com/openai/v1` | `openai/gpt-oss-120b` |
 | **OpenAI** | `https://api.openai.com/v1` | `gpt-4o-mini` |
-| **Custom** | User-defined endpoint | User-defined model |
+| **Custom** | User-defined endpoint, used exactly as entered | None. The user has to enter one |
+
+OpenAI and Groq each keep their own model choice (`intelligenceModels`), so switching provider loses nothing.
 
 ### When Cleanup Is Not Set Up
 
 **A request only ever goes to the provider the user selected.** There is no default provider and no fallback to another one. If the setup is incomplete, nothing is sent and the text is kept as dictated.
 
-`resolveIntelligence(settings)` in `llmService.ts` is the only place that decides this. It returns `{ ready: true, config }` or `{ ready: false, problem, reason }`. Quick record, Notes, the Transcript page, the action picker and Settings all use it. `cleanText` takes the resulting `config`, whose `baseUrl` has a type that only `resolveProvider` (`src/lib/providerSetup.ts`, shared with transcription) produces, so a missing URL is a type error.
+`resolveIntelligence(settings)` in `llmService.ts` is the only place that decides this. It returns `{ ready: true, config }` or `{ ready: false, problem, reason }`. Quick record, Notes, the Transcript page, the action picker and Settings all use it. `cleanText` takes the resulting `config`, whose `baseUrl` has a type that only `resolveServer` (`src/lib/providerSetup.ts`, used by `resolveProvider` and shared with transcription) produces, so a missing URL is a type error.
 
 | Problem | When | `reason` |
 |---------|------|----------|
 | `missing-key` | Groq or OpenAI without a key | No Groq API key. Add one in Settings → Intelligence. |
 | `missing-endpoint` | Custom, endpoint blank or only spaces | No cleanup endpoint set. Add one in Settings → Intelligence. |
 | `invalid-endpoint` | Custom, not an absolute `http://` or `https://` URL (`localhost:1234/v1`, `/v1`, `ftp://…`) | The cleanup endpoint isn't a full URL starting with http:// or https://. Fix it in Settings → Intelligence. |
+| `missing-model` | Custom, model blank. No default name is ever sent to a custom endpoint | No cleanup model set. Add one in Settings → Intelligence. |
 
 A custom endpoint needs no key: without one, no `Authorization` header is sent.
 
 Dictation raises no notice for this. The reason is shown where cleanup is chosen or expected:
 
-- **Settings → Intelligence:** below the key or endpoint field
+- **Settings → Intelligence:** below the key, endpoint or model field
 - **Action picker** (Record and Notes), while an action is selected: a warning icon on the button, the reason and a link to Settings in the menu
 - **Transcript page:** a callout. The reason also appears next to the tone buttons when one is clicked
 
@@ -55,7 +58,9 @@ If raw text is **under 5 words**, the cleanup API call is skipped entirely and t
 | Function | When |
 |----------|------|
 | `describeApiError(status, body, target)` | Any HTTP error response |
+| `describeModelListError(status, body, target)` | An HTTP error response to a request for the list of models |
 | `describeConnectionError(target)` | No response: offline, DNS, server not running |
+| `describeTimeoutError(target)` | No complete reply within 60 seconds |
 | `describeUnreadableReply(body, target)` | HTTP 200 with HTML or unexpected JSON |
 | `describeEmptyReply(target)` | HTTP 200 without any text |
 
@@ -73,53 +78,51 @@ If raw text is **under 5 words**, the cleanup API call is skipped entirely and t
 | 413, context length | The text is too long for the model “X”. Choose another in Settings → Intelligence or record shorter parts. |
 | 5xx | Groq is having trouble right now. Try again in a few minutes. |
 | No connection | Couldn't reach Groq. Check your internet connection. |
+| No answer in time | Groq didn't respond in time. Try again in a few minutes. |
+| Custom endpoint, no answer in time | Your custom endpoint didn't respond in time. Check that it's running properly, then try again. |
 | Custom endpoint down | Couldn't reach your custom endpoint. Check that it's running and that its URL is right in Settings → Intelligence. |
 | Custom endpoint, wrong URL | Your custom endpoint didn't recognise the request. Check the endpoint URL in Settings → Intelligence. |
 | Anything else | Groq replied “the provider's own message”. Without a readable one: the status code |
 
-The Transcript page shows the message in a callout. Quick record adds it to its [notice](03-floating-volume-window.md#when-something-goes-wrong) after "AI cleanup didn't finish, so the text may be unedited:", so messages must read well after a colon. Voice input in Notes inserts the unedited text and shows no cleanup error.
+The Transcript page shows the message in a callout. Quick record adds it to its [notice](03-floating-volume-window.md#when-something-goes-wrong) after "AI cleanup didn't finish, so the text may be unedited:", so messages must read well after a colon. Voice input in Notes inserts the unedited text and shows the message in the same way. Cleanup requests are not retried.
 
 ---
 
-## Tone Modes
+## Tones
 
-Users select a tone that shapes how the LLM transforms the text:
-
-| Tone | Description |
-|------|-------------|
-| `casual` | Natural conversational language, relaxed |
-| `formal` | Professional, structured, respectful |
-| `email` | Proper email format with greeting and sign-off |
-| `sms` | Very short, informal |
-| `bangla_pure` | Convert Banglish/mixed to proper Bangla script |
-| `english` | Translate Bangla or Banglish to clean English |
-| `expand` | Expand short spoken notes into full paragraphs |
-| `simplify` | Rewrite in simple, easy-to-understand language |
-
-### Type Definition
+An action is a prompt that runs on the transcript. A tone is the writing style the action applies. Tones are data the user edits in Settings → Tones, stored in `tones` in `settingsStore`:
 
 ```typescript
-export type ToneMode =
-  | "casual"
-  | "formal"
-  | "email"
-  | "sms"
-  | "bangla_pure"
-  | "english"
-  | "expand"
-  | "simplify";
+interface Tone {
+  id: string           // saved with transcripts and settings, never changes
+  name: string         // unique, up to 40 characters
+  instruction: string  // up to 500 characters, may be empty
+  enabled: boolean     // only enabled tones can be selected
+  isBuiltIn: boolean   // can be edited, reset and turned off but not deleted
+}
 ```
+
+Eight tones are built in. Their names and instructions are `DEFAULT_TONES` in `src/lib/tones.ts`: Casual, Formal, Email, SMS, Pure Bangla, To English, Expand and Simplify. Pure Bangla (`bangla_pure`) and To English (`english`) change the language of the text instead of its style. The ids are the keys older versions saved, so they must not change.
+
+- **No tone:** the first choice in every tone menu and the default for new installs. It cleans up the text without restyling it. It is `NO_TONE` in `src/lib/tones.ts` with the reserved id `none`, not an entry in `tones`, so it can't be edited, turned off, moved or deleted. Settings saved before it was the default and without a default tone still mean Casual.
+- **Which tone is used:** `getToneInUse`. If the selected or default tone was turned off or deleted, the first enabled tone in the user's order is used or "No tone" when none is enabled. The stored choice stays, so turning the tone on again brings it back. The tone menu, Settings → Tones and Settings → Preferences say so while it lasts. All tones can be off.
+- **Default tone and language:** they apply when the app launches and when the user changes the default (`useRecordingDefaults`). In between, the last choice on the Record screen or in Notes stays.
+- **Transcripts** store the tone's id and name (`toneMode`, `toneName`), so the name survives deleting the tone. `getToneLabel` prefers the current name and also names the built-in tones of transcripts saved without one.
 
 ---
 
 ## System Prompt
 
-The built-in prompt is `DEFAULT_CLEANUP_PROMPT` in `src/lib/constants.ts`. Read it there: its exact wording is product behaviour, so it isn't copied here. `cleanText` fills in two placeholders:
+The built-in prompt is `DEFAULT_CLEANUP_PROMPT` in `src/lib/constants.ts`. Read it there: its exact wording is product behaviour, so it isn't copied here. `cleanText` fills in two placeholders in every action's prompt, each time they occur:
 
 | Placeholder | Value |
 |-------------|-------|
-| `{toneMode}` | The tone's id, for example `formal` |
+| `{toneMode}` | The tone's name and instruction on one line, for example `Simplify: Rewrite the text in simple, everyday words and short sentences. Keep the meaning.` Only the name if the instruction is empty. For "No tone": `None. Keep the speaker's own wording and style.` |
 | `{language}` | The language's name and code, for example `Bangla (bn)` or `auto` |
+
+The prompt is saved with the actions. When its default changes, `src/lib/settingsMigration.ts` updates it for users who never edited it.
+
+What the user wrote is inserted as it is: placeholders inside a tone's instruction are not filled in.
 
 > **Design decision:** The "NEVER answer questions" rules are critical. Without them, LLMs tend to answer dictated questions instead of cleaning them.
 
@@ -129,6 +132,7 @@ The built-in prompt is `DEFAULT_CLEANUP_PROMPT` in `src/lib/constants.ts`. Read 
 
 An action is a system prompt with a title. "Text Cleanup" is built in, enabled and selected by default. Users edit, reorder, add and turn off actions in Settings → Actions. An enabled action can be selected in the action picker on the Record page and in Notes.
 
+- A prompt without `{toneMode}` ignores the selected tone. Nothing is added to it. Settings → Actions marks such an action with "Doesn't use the tone".
 - Selected actions run one after another. Each gets the previous one's output.
 - With no action selected, the text stays as transcribed and no request is sent.
 - Quick record and Notes use the same selection (`runEnabledActions` in `useQuickRecord.ts`).
@@ -137,10 +141,10 @@ An action is a system prompt with a title. "Text Cleanup" is built in, enabled a
 
 ## Tone Re-processing
 
-On the Transcript page, users can change the tone without recording again:
+On the Transcript page, users can change the tone or run it again without recording again:
 
-1. Click another tone under "Re-process as"
-2. The selected actions run again on the original text with the new tone
+1. Click a tone under "Re-process as", which lists "No tone" and the enabled tones. The current tone works too, for example after editing it
+2. The selected actions run again on the original text with that tone
 3. A placeholder covers the text and the tone buttons are disabled until the result arrives
 
 The original text is shown beside the result when the two differ.
@@ -149,15 +153,6 @@ The original text is shown beside the result when the two differ.
 
 ## Intelligence Models
 
-**Groq (free tier available):**
-| Model | Notes |
-|-------|-------|
-| `llama-3.3-70b-versatile` | Best quality (default) |
-| `llama-3.1-8b-instant` | Faster, lighter |
-| `mixtral-8x7b-32768` | Good for long text |
+The models to choose from come from the provider itself, see [Model Lists](02-settings.md#model-lists). New installs start with `openai/gpt-oss-120b` for Groq and `gpt-4o-mini` for OpenAI. Cleaning up text never asks for a list of models.
 
-**OpenAI:**
-| Model | Notes |
-|-------|-------|
-| `gpt-4o-mini` | Fast, affordable (default) |
-| `gpt-4o` | Best quality |
+Groq shut down the models Swor offered before. Settings that still use one of those move to the replacement Groq recommends.

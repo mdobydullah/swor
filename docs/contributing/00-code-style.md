@@ -102,7 +102,7 @@ See [Theming](../features/04-theming.md) for color tokens.
 | Hooks | camelCase with `use` prefix | `useRecording.ts` |
 | Services | camelCase with `Service` suffix | `llmService.ts` |
 | Stores | camelCase with `Store` suffix | `settingsStore.ts` |
-| Types | PascalCase | `Transcript`, `ToneMode` |
+| Types | PascalCase | `Transcript`, `Tone` |
 | Constants | UPPER_SNAKE_CASE | `SILENCE_THRESHOLD` |
 
 ---

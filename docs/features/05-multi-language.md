@@ -12,7 +12,7 @@ The transcription engine never changes the list. It only decides what each langu
 
 | What | Where |
 |------|-------|
-| Catalog: the 99 languages Whisper accepts, with English and native names, RTL flag and Web Speech tag | `src/lib/languageCatalog.ts` |
+| Catalog: the 99 languages Whisper accepts, with English and native names and RTL flag | `src/lib/languageCatalog.ts` |
 | Everything that reads it: names, search, custom codes, engine status | `src/lib/languages.ts` |
 | The user's languages | `languages` in `settingsStore`, exported and imported with the other settings |
 
@@ -42,7 +42,6 @@ The last option in "Add language" takes any code (letters, numbers, `-`, `_`, `.
 |--------|-------|-----------|
 | On-device | An installed model covers the language | Model not installed: "Needs download", can be chosen. No model covers it (always so for custom codes): "Not available on-device", can't be chosen |
 | Groq, OpenAI, Custom | Always. Swor makes no claims about what the service supports | |
-| Browser speech | There is a BCP-47 tag (custom codes are used as the tag) | No tag: "Not available with browser speech". Bangla: a hint that it may be inaccurate |
 
 `describeLanguageProblem` turns a status into the reason shown on the Record page, in Notes and by quick record. It also covers a chosen language that is no longer in the user's list. Swor never switches the language on its own: recording is blocked, with the reason and the way to fix it.
 
@@ -50,10 +49,10 @@ The last option in "Add language" takes any code (letters, numbers, `-`, `_`, `.
 
 ## What is sent
 
-| Setting | Groq, OpenAI, Custom | On-device | Browser speech |
-|---------|----------------------|-----------|----------------|
-| Auto-detect | No `language` field | One of the user's languages with an installed model, see [On-device STT](00-recording-and-stt.md#on-device-stt-tinyasr) | Empty `lang`: the browser treats it as English |
-| A language | `language=<code>` | `x-asr-language: <code>` | `lang=<tag>` |
+| Setting | Groq, OpenAI, Custom | On-device |
+|---------|----------------------|-----------|
+| Auto-detect | No `language` field | One of the user's languages with an installed model, see [On-device STT](00-recording-and-stt.md#on-device-stt-tinyasr) |
+| A language | `language=<code>` | `x-asr-language: <code>` |
 
 Prompts get the name and the code for `{language}`, for example `Bangla (bn)` or `auto`.
 
@@ -72,7 +71,7 @@ A transcript stores its language code, plus `languageName` for a custom language
 
 ## Hallucination filtering
 
-Phrases Whisper invents for silence are dropped when they are all a chunk contains (`WHISPER_HALLUCINATIONS` in `sttService.ts`). The list has English and Bangla phrases only.
+Phrases Whisper invents for silence are dropped from silent chunks, only in the language they belong to. See [Hallucination Filtering](00-recording-and-stt.md#hallucination-filtering). There are English and Bangla phrases only.
 
 ---
 
@@ -80,4 +79,4 @@ Phrases Whisper invents for silence are dropped when they are all a chunk contai
 
 To make a language available on-device instead, add a model pack: see [On-device STT](00-recording-and-stt.md#on-device-stt-tinyasr).
 
-Add a row to `src/lib/languageCatalog.ts`, in order of English name. Leave out `speechTag` when browsers have no recognizer for the language. If the native name is uncertain, use the English one.
+Add a row to `src/lib/languageCatalog.ts`, in order of English name. If the native name is uncertain, use the English one.

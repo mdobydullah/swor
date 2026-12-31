@@ -17,7 +17,7 @@ Manual export and import of JSON files, with native file dialogs. There is no cl
 | Function | Returns | Description |
 |----------|---------|-------------|
 | `exportSettings()` | `Promise<boolean>` | Export all settings as JSON via save dialog |
-| `importSettings()` | `Promise<{ success, error? }>` | Import settings from JSON, force-apply via `setState()` |
+| `importSettings()` | `Promise<{ success, skipped?, error? }>` | Check each setting in the file and apply the valid ones in one batch. `skipped` tells the user what was left out |
 | `exportNotes()` | `Promise<boolean>` | Export all folders + notes as JSON via save dialog |
 | `importNotes()` | `Promise<{ success, imported?, error? }>` | Merge notes from JSON (skip duplicates by ID) |
 
@@ -36,6 +36,7 @@ Manual export and import of JSON files, with native file dialogs. There is no cl
     "defaultLanguage": "auto",
     "languages": [{ "code": "en" }, { "code": "bn" }, { "code": "benglish", "name": "Benglish" }],
     "defaultToneMode": "casual",
+    "tones": [{ "id": "casual", "name": "Casual", "instruction": "...", "enabled": true, "isBuiltIn": true }, ...],
     "theme": "dark",
     "groqApiKey": "gsk_...",
     "transcriptionProvider": "groq",
@@ -46,7 +47,7 @@ Manual export and import of JSON files, with native file dialogs. There is no cl
 }
 ```
 
-Includes all fields from `settingsStore` except internal UI flags (`accessibilityExplained`).
+Includes every setting in `settingsStore` except those in `NOT_EXPORTED` in `src/lib/settingsSchema.ts` (`accessibilityExplained`, which belongs to one computer). A new setting is exported by itself and needs an entry in `FIELDS` there to compile.
 
 **Warning:** API keys are included in the export as plain text. Users should not share these files publicly.
 
@@ -94,10 +95,15 @@ Note content is stored as plain text (supports markdown). Folder hierarchy is pr
 
 1. Open native file dialog (`.json` filter)
 2. Validate `_type: "swor-settings"` and `_version: 1`
-3. Apply all settings via `useSettingsStore.setState(data.settings)` (single batch update)
-   - `languages` is checked first: entries with an invalid or repeated code are dropped. If the file has no usable list (such as an older export), the current list stays and the file's default language is added to it
-4. Sync theme to `next-themes` (it manages its own state outside Zustand)
-5. All subscribed components re-render immediately
+3. Bring files from older versions to the current shape (`migrateSettings`): one model per feature, endpoints without `/v1`, the previous cleanup prompt
+4. Check each setting against its Zod schema (`parseSettings`). Unknown settings are ignored. An invalid value is dropped and the current one stays. Settings missing from the file stay as they are
+   - `languages`: entries with an invalid or repeated code are dropped. If the file has no usable list (such as an older export), the current list stays and the file's default language is added to it
+   - `tones`: entries without a usable id or name are dropped, long texts are cut, repeated names get a number and missing built-in tones are added. The id `none` and the name "No tone" are reserved
+   - `aiActions`: incomplete and repeated entries are dropped
+   - A `defaultToneMode` that isn't in the list is kept. Preferences and the tone menu name the tone used instead
+5. Apply the rest in a single `useSettingsStore.setState()`
+6. Sync theme to `next-themes` (it manages its own state outside Zustand)
+7. All subscribed components re-render immediately
 
 ### Notes Import
 
@@ -123,4 +129,4 @@ Located in `src/pages/settings/DataSection.tsx`.
 | Export notes | Save dialog → `swor-notes-YYYY-MM-DD.json` |
 | Import notes | Open dialog → validate → merge |
 
-A successful operation shows a message for 3 seconds. A failure stays, in the error style, until the next attempt.
+A successful operation shows a message for 3 seconds. A failure stays, in the error style, until the next attempt. So does the warning when an import left something out: "Settings imported. These weren't valid, so your current ones were kept: Theme, Dictation shortcut."
