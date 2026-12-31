@@ -55,6 +55,7 @@ All external API calls live in `src/services/`. Components and stores never call
 | **Local STT** | `localSttService.ts` | On-device models: download, delete, decode audio, transcribe |
 | **LLM Cleanup** | `llmService.ts` | Sends raw text to an LLM for cleanup and tone transformation |
 | **Models** | `modelService.ts` | Lists a provider's models, for Settings only |
+| **Sounds** | `soundService.ts` | Quick record's start, stop, cancel and error sounds |
 | **Audio Recorder** | `audioRecorderService.ts` | MediaRecorder wrapper with chunking, silence detection and volume levels |
 | **Microphone** | `microphoneService.ts` | Opens the chosen microphone or the system default, lists the connected ones |
 | **Storage** | `storageService.ts` | Transcript history in Tauri Store: the newest 100, 1,000 or all, as set |
@@ -104,6 +105,10 @@ export const useSettingsStore = create<SettingsStore>()(
 
 Files in the app data folder: `settings.json`, `recording.json`, `history.json`, `notes.json`, `notes-ui.json`, `float-position.json` and `models/tinyasr/`.
 
+### Saving Files
+
+The store plugin writes straight over the old file, so a crash halfway would lose it. `openStore` (`src/lib/tauriStorage.ts`) turns the plugin's own saving off and saves with the Rust command `save_store`: it writes a temporary file in the same folder, flushes it to disk and renames it over the old one. `save_on_exit` does the same when Swor quits, before the plugin would write. A new store needs its name in `STORES` in `commands/storage.rs`.
+
 ---
 
 ## Rust Backend (src-tauri)
@@ -115,6 +120,7 @@ Tauri commands exposed to the frontend:
 | `asr_list_models`, `asr_download_model`, `asr_delete_model` | `commands/asr.rs` | Manage on-device models |
 | `asr_check_ready`, `asr_transcribe` | `commands/asr.rs` | Transcribe on-device |
 | `check_accessibility_access`, `request_accessibility_access` | `commands/permissions.rs` | macOS paste permission |
+| `save_store` | `commands/storage.rs` | Save a store file without risking the old one |
 | `http_get`, `http_post` | `commands/http.rs` | Proxy HTTP requests through Rust (bypasses CORS), with a time limit |
 | `save_focus` | `commands/window.rs` | Choose the paste target (Swor or another app) before showing the float |
 | `show_float_window` | `commands/window.rs` | Show + position the float window |

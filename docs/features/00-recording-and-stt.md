@@ -31,6 +31,7 @@ interface STTConfig {
   endpoint: string        // custom only
   language: string        // a language code or "auto"
   languages: SavedLanguage[]  // the user's languages
+  dictionary: Dictionary  // terms and replacements
 }
 ```
 
@@ -53,6 +54,7 @@ FormData:
   file: audio blob (filename: "audio.webm")
   model: <model name>
   language: <code> (omitted for auto-detect; custom codes are sent as they are)
+  prompt: <dictionary terms> (omitted without terms)
   response_format: "text"
 Headers:
   Authorization: Bearer <api-key>
@@ -79,7 +81,7 @@ Provider `"local"` transcribes inside the Tauri process with [TinyASR](https://h
 **Flow per chunk** (`localSttService.ts` → `src-tauri/src/commands/asr.rs`):
 
 1. The recorder blob (webm/mp4) is decoded in the webview to 16 kHz mono Float32 PCM (`decodeAudioData` on a 16 kHz `OfflineAudioContext`, with a JS resample fallback).
-2. The samples go to Rust as a raw IPC body: `invoke("asr_transcribe", bytes, { headers: { "x-asr-language": "<code>" | "auto", "x-asr-candidates": "en,bn,es" } })`.
+2. The samples go to Rust as a raw IPC body: `invoke("asr_transcribe", bytes, { headers: { "x-asr-language": "<code>" | "auto", "x-asr-candidates": "en,bn,es" } })`. With [dictionary](08-dictionary.md) terms there is also `x-asr-terms`.
 3. Rust runs TinyASR's full-context pass on a dedicated worker thread and returns `{ text, language }`.
 
 **Models** are downloaded on demand from Settings → Transcription → On-device, into `<app data>/models/tinyasr/`. Downloads are pinned to a Hugging Face revision and verified by SHA-256, then unpacked (TinyASR reads uncompressed files only).
@@ -112,6 +114,12 @@ The Whisper hallucination filter, the timeout and the retry do not apply to this
 
 ---
 
+## Dictionary
+
+`transcribeChunk` gives the engine the user's terms as a hint and applies the replacements to what comes back, for every engine. See [Dictionary](08-dictionary.md).
+
+---
+
 ## Audio Recording & Chunking
 
 ### audioRecorderService.ts
@@ -121,10 +129,28 @@ Handles recording and chunking, independent of STT provider. It is the only user
 - **MediaRecorder** with mime priority: `audio/webm;codecs=opus` > `audio/mp4` > `audio/webm`
 - **Time-based chunks:** Every 30 seconds by stopping and restarting the recorder, so that each chunk is a complete file
 - **Silence-based chunks:** Silence for 1.5 seconds after speech triggers a chunk
+- **Long silence:** a chunk without any sound is cut after 5 minutes. As the 30-second timer does it, no chunk is longer than 5.5 minutes: 5.3 MB at the 128 kbit/s Chromium records with. Providers accept 25 MB. Quick record doesn't send silent chunks. Record and Notes do, so that a very quiet voice isn't lost
 - **Volume detection:** `AudioContext` + `AnalyserNode`, sampled every 100ms
-- **Silence:** an RMS below `SILENCE_THRESHOLD`. This is the only definition of silence. Quick record's auto-stop and the hallucination filter use it too
+- **Silence:** a sample quieter than the limit the user's [sensitivity](#sensitivity) gives. This is the only definition of silence. Quick record's auto-stop and the hallucination filter use it too
 - **Chunks:** `{ blob, index, hasSound }`. `hasSound` is false when the whole chunk was silent
 - **Volume level callback:** `onVolumeLevel(level, isSilent)`, used by the Record screen's [level meter](#level-meter) and the float window visualizer
+
+### Sensitivity
+
+`sensitivity` in `settingsStore` decides how loud something has to be to count as sound. `src/lib/silence.ts` turns it into a limit for the RMS of each sample:
+
+| Setting | Limit |
+|---------|-------|
+| Low | 0.025. For noisy rooms |
+| Medium (default) | 0.01. What Swor always used before there was a setting |
+| High | 0.004. For a quiet voice or microphone |
+| Automatic | 2.5 times the noise of the room, never below High or above Low |
+
+**Automatic** takes the quietest fifth of the last 10 seconds as the noise of the room. It is Medium during the first second. It follows noise that starts within about 8 seconds and noise that stops within about 2. A room louder than Low never counts as silence, whatever the setting.
+
+Medium is the default because Automatic lowers the limit in a quiet room. Breathing and rustling can then count as sound, so a recording takes longer to stop by itself. In simulated recordings with such noises it stopped after 5.9 instead of 2.9 seconds.
+
+Settings → System shows the live level on a bar with a line at the limit, while the microphone is open there. The levels shown elsewhere don't depend on the sensitivity.
 
 ### Microphone
 
@@ -213,7 +239,7 @@ The microphone prompt can stay open for a while. Each start has an `AbortControl
 
 A request has 15 seconds to connect and 120 seconds in total, reading the reply included.
 
-`transcribeChunk` is the only place that retries. It tries once more after 2 seconds, only when that can help: no connection, a timeout, 429 or 5xx. Any other error, such as a wrong key, is reported at once.
+`transcribeChunk` is the only place that retries. It tries once more after 2 seconds, only when that can help: no connection, a timeout, 429 or 5xx. Any other error, such as a wrong key, is reported at once. The one exception is a server that refuses the [dictionary hint](08-dictionary.md#hint-for-the-speech-model): it gets the same request without it.
 
 ### When a chunk fails
 

@@ -47,11 +47,11 @@ Dictation raises no notice for this. The reason is shown where cleanup is chosen
 
 ### Temperature
 
-Requests ask for a temperature of 0.3. Some models only take their default. When a 400 error says so (`isTemperatureRefused` in `src/lib/apiError.ts`), the same request is sent once more without a temperature. That provider, endpoint and model then get none until the app restarts. There is no list of such models. Any other error is reported as it is.
+Requests ask for a temperature of 0.3, unless the action has another [creativity](#action-options). Some models only take their default. When a 400 error says so (`isTemperatureRefused` in `src/lib/apiError.ts`), the same request is sent once more without a temperature. That provider, endpoint and model then get none until the app restarts. There is no list of such models. Any other error is reported as it is.
 
 ### Skip Condition
 
-If raw text is **under 5 words**, the cleanup API call is skipped entirely and the raw text is used as is.
+If the text an action gets is **under 5 words**, the action is skipped without a request and the text stays as it is. Each action can have [another limit](#action-options). `countWords` counts: by spaces for Bangla, English and most others, by the words `Intl.Segmenter` finds for scripts that don't put spaces between words, such as Chinese, Japanese and Thai.
 
 ---
 
@@ -88,7 +88,7 @@ If raw text is **under 5 words**, the cleanup API call is skipped entirely and t
 | Custom endpoint, wrong URL | Your custom endpoint didn't recognise the request. Check the endpoint URL in Settings → Intelligence. |
 | Anything else | Groq replied “the provider's own message”. Without a readable one: the status code |
 
-The Transcript page shows the message in a callout. Quick record adds it to its [notice](03-floating-volume-window.md#when-something-goes-wrong) after "AI cleanup didn't finish, so the text may be unedited:", so messages must read well after a colon. Voice input in Notes inserts the unedited text and shows the message in the same way. Cleanup requests are not retried.
+The Transcript page shows the message in a callout with "Try again". Quick record adds it to its [notice](03-floating-volume-window.md#when-something-goes-wrong) after "AI cleanup didn't finish, so the text may be unedited:", so messages must read well after a colon. Voice input in Notes inserts the unedited text and shows the message in the same way. Cleanup requests are not retried.
 
 ---
 
@@ -128,6 +128,8 @@ The prompt is saved with the actions. When its default changes, `src/lib/setting
 
 What the user wrote is inserted as it is: placeholders inside a tone's instruction are not filled in.
 
+With entries in the [dictionary](08-dictionary.md#in-cleanup), a block with the spellings follows the prompt. Without any, the prompt is sent as it is.
+
 > **Design decision:** The "NEVER answer questions" rules are critical. Without them, LLMs tend to answer dictated questions instead of cleaning them.
 
 ---
@@ -140,6 +142,26 @@ An action is a system prompt with a title. "Text Cleanup" is built in, enabled a
 - Selected actions run one after another. Each gets the previous one's output.
 - With no action selected, the text stays as transcribed and no request is sent.
 - Quick record and Notes use the same selection (`runEnabledActions` in `useQuickRecord.ts`).
+
+### Action Options
+
+"Options" in the editor of an action is closed at first. All fields are optional in `AIAction`. Without them the request is the same as before there were options.
+
+| Option | Field | Default |
+|--------|-------|---------|
+| Skip short text: "Don't run on fewer than N words" | `minWords`, 0 to 999. 0 always runs the action | 5 |
+| Model: "Same as Intelligence" or "Another model for this action" | `model` | Same as Intelligence |
+| Creativity: Default, Precise, Balanced or Creative | `creativity` | Default |
+
+**Model:** the choice comes from the provider selected under Intelligence. An action can't have its own provider. The model is saved with its provider and, for a custom endpoint, the base URL. `getActionModel` in `src/lib/aiActions.ts` only uses it there. After a switch to another provider or endpoint the action uses the same model as Intelligence and the editor says so. Switching back brings the choice back.
+
+**Creativity** is the temperature: 0.3 for Default, 0 for Precise, 0.7 for Balanced and 1 for Creative.
+
+---
+
+## Cleanup on the Transcript Page
+
+A transcript is cleaned up once, when it opens after recording. If that fails or couldn't run, the original text stays with a button: "Try again" or "Clean up". Opening a transcript from History, coming back to one or leaving it never sends a request. The state is `cleanup` on the session in `transcriptStore`.
 
 ---
 

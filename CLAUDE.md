@@ -35,13 +35,17 @@ See [docs/core/00-overview.md](docs/core/00-overview.md) for the full tech stack
 | STT | `src/services/sttService.ts` | Routes transcription to on-device / OpenAI / Groq / custom. Owns the one retry policy |
 | Languages | `src/lib/languages.ts` | The user's languages, catalog and `getLanguageStatus` per engine. Never hardcode a language list |
 | Tones | `src/lib/tones.ts` | Built-in tones, `NO_TONE`, `getToneInUse` and validation. Never hardcode a tone list |
+| Dictionary | `src/lib/dictionary.ts` | Terms, replacements, the hint for speech models and the block for cleanup prompts |
+| Action options | `src/lib/aiActions.ts` | An action's own model and temperature. `getActionModel` never sends a model to a provider it wasn't chosen for |
 | Local STT | `src/services/localSttService.ts` | On-device TinyASR: model download/delete, PCM decode, `asr_*` Tauri commands |
 | LLM | `src/services/llmService.ts` | Text cleanup via any OpenAI-compatible API |
 | Models | `src/services/modelService.ts` | A provider's own model list, for Settings only. Never add a list to a component: the offline fallback and the defaults are in `src/lib/fallbackModels.ts` |
 | Audio | `src/services/audioRecorderService.ts` | MediaRecorder + chunking + volume levels |
+| Silence | `src/lib/silence.ts` | What counts as silence for each sensitivity. Only the recorder asks |
+| Sounds | `src/services/soundService.ts` | Quick record's start, stop, cancel and error sounds. Await the start sound before opening the microphone |
 | Microphone | `src/services/microphoneService.ts` | The only caller of `getUserMedia`: chosen device, fallback to the system default, device list |
-| Storage | `src/services/storageService.ts` | History read/write (Tauri Store) |
-| Shortcut | `src/services/shortcutService.ts` | Global shortcut + clipboard + paste. Key names and capture are in `src/lib/shortcut.ts` |
+| Storage | `src/services/storageService.ts` | History read/write (Tauri Store). Open every store with `openStore` in `src/lib/tauriStorage.ts`, which saves without risking the old file |
+| Shortcut | `src/services/shortcutService.ts` | Global shortcut + clipboard + paste. Key names and capture are in `src/lib/shortcut.ts`, presses and holds in `src/lib/shortcutPress.ts` |
 | Float | `src/services/floatWindowService.ts` | Volume-float window show/hide |
 | Permissions | `src/services/permissionService.ts` | macOS Accessibility permission: check and request |
 | HTTP | `src/lib/http.ts` | CORS proxy (Rust in Tauri, Vite proxy in browser) and `withTimeout` |
@@ -72,10 +76,11 @@ Detection: `window.__TAURI_INTERNALS__` or `window.__TAURI__`.
 ## Technical Constraints
 
 - Audio chunks must be **under 25MB** (OpenAI limit)
-- Chunk on **30s intervals** or **1.5s of silence**. These limits and the definition of silence live in `audioRecorderService.ts`
+- Chunk on **30s intervals** or **1.5s of silence**, total silence after 5 minutes. These limits live in `audioRecorderService.ts`, the definition of silence in `src/lib/silence.ts`
 - Always send `language` hint to STT API calls, except for Auto-detect
 - Record compressed audio (**opus** where available), never raw WAV
-- Skip LLM cleanup if text is **under 5 words**
+- Skip LLM cleanup if text is **under 5 words**, unless the action has another limit
+- Tailwind only reads `src` for class names (`source("..")` in `globals.css`)
 - `npm run dev` runs the frontend in a browser as a developer tool: guard Tauri-only code
 
 ---
@@ -156,6 +161,7 @@ Detailed docs in `docs/`:
 - [05-multi-language.md](docs/features/05-multi-language.md): Language support, RTL
 - [06-notes.md](docs/features/06-notes.md): Notes feature, folders, drag-and-drop
 - [07-export-import.md](docs/features/07-export-import.md): Settings & notes export/import, file formats
+- [08-dictionary.md](docs/features/08-dictionary.md): Terms, replacements, hints for speech models
 
 **Contributing:**
 - [00-code-style.md](docs/contributing/00-code-style.md): Conventions, constraints, patterns

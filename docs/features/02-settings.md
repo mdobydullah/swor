@@ -13,7 +13,7 @@ Settings opens as a centered modal dialog (not a full page). It uses a two-colum
 
 ### Left Sidebar (188px)
 
-Sections, grouped by spacing: Preferences / Transcription, Intelligence, Actions, Tones / Data, System / About. Settings opens on Preferences the first time, unless something links to another section. After that it opens on the last one used until the app restarts. Below 640px it becomes a row of icons.
+Sections, grouped by spacing: Preferences / Transcription, Intelligence, Actions, Tones, Dictionary / Data, System / About. Settings opens on Preferences the first time, unless something links to another section. After that it opens on the last one used until the app restarts. Below 640px it becomes a row of icons.
 
 The dialog and navigation are in `src/pages/SettingsPage.tsx`; each section is a file in `src/pages/settings/`.
 
@@ -30,9 +30,12 @@ The dialog and navigation are in `src/pages/SettingsPage.tsx`; each section is a
 | Default Tone | Dropdown: No tone and the enabled tones | `defaultToneMode` |
 | Theme | Segmented: Light / Dark / System | `theme` |
 | Dictation Shortcut | Keyboard badge + "Change" button | `dictationShortcut` |
+| Shortcut mode | Dropdown: Press to start and stop (default) / Hold to talk | `shortcutMode` |
+| Cancel shortcut | Keyboard badge + "Set", "Change" and "Remove" buttons. None by default | `cancelShortcut` |
 | Always show (floating widget) | Toggle | `alwaysShowFloatWidget` |
 | Background, opacity and text color (floating widget) | Swatches and slider | `floatWidgetBg`, `floatWidgetOpacity`, `floatWidgetTextColor` |
 | Stop after silence | Dropdown: Off / 2 / 3 / 5 / 10 seconds | `silenceStop` |
+| Sounds | Toggle, off by default | `recordingSounds` |
 | After dictating | Dropdown: Paste into the active app / Copy to clipboard only | `afterDictation` |
 | Add after the text | Dropdown: Nothing / A space / A new line, only when pasting | `textEnding` |
 | Keep transcription in clipboard | Toggle, only when pasting | `keepInClipboard` |
@@ -46,9 +49,9 @@ The dialog and navigation are in `src/pages/SettingsPage.tsx`; each section is a
 
 **Dictated text** (After dictating and the rows below it) is about shortcut recordings only. Record and Notes don't use it. See [After dictating](03-floating-volume-window.md#after-dictating).
 
-**Stop after silence** is about shortcut recordings too. Silence is anything below the recorder's [threshold](00-recording-and-stt.md#audiorecorderservicets), also before the first word. Paused time doesn't count. With Off there is no time limit.
+**Stop after silence** is about shortcut recordings too. What counts as silence depends on the [sensitivity](00-recording-and-stt.md#sensitivity), also before the first word. Paused time doesn't count. With Off there is no time limit. It doesn't apply while the shortcut is held, see [Hold to talk](03-floating-volume-window.md#hold-to-talk).
 
-**Shortcut customization:** "Change" waits for a function key or a key together with a modifier, then "Save" stores it. On macOS, Command and Control are different keys. If the system refuses the shortcut, a warning below it says why. "Reset" restores the default, `Alt+D` (Option+D on macOS).
+**Shortcut customization:** "Change" waits for a function key or a key together with a modifier, then "Save" stores it. On macOS, Command and Control are different keys. If the system refuses the shortcut, a warning below it says why. "Reset" restores the default, `Alt+D` (Option+D on macOS). The cancel shortcut works the same and also takes Escape alone. The two can't be the same.
 
 ### Transcription
 
@@ -56,7 +59,7 @@ Description: "Choose how Swor transcribes your voice"
 
 **Provider pills:** On-device | OpenAI | Groq | Custom
 
-On-device lists the installed models, then what the user's languages still need. "Show all languages" opens a list of [every model](00-recording-and-stt.md#on-device-stt-tinyasr), searchable by any name of its languages. Choosing one downloads it. After a download, the row offers to add the model's languages that aren't in the user's list.
+On-device lists the English model first, installed or not. Then come the other installed models and what the user's languages still need (`listPacks` in `src/lib/languages.ts`). A new install lists the English model only. "Show all languages" opens a list of [every model](00-recording-and-stt.md#on-device-stt-tinyasr), searchable by any name of its languages. Choosing one downloads it. After a download, the row offers to add the model's languages that aren't in the user's list.
 
 Each cloud provider shows:
 - **API Key input**: password field with show/hide toggle, "Get key ->" link
@@ -95,7 +98,7 @@ The model picker shows what the provider returns for `GET {baseUrl}/models`, und
 
 ### Actions
 
-The prompts that can run on a transcript, stored in `aiActions`. Users add, edit, reorder, turn off and delete them. The built-in "Text Cleanup" can't be deleted. An action whose prompt has no `{toneMode}` is marked with "Doesn't use the tone".
+The prompts that can run on a transcript, stored in `aiActions`. Users add, edit, reorder, turn off and delete them. The built-in "Text Cleanup" can't be deleted. An action whose prompt has no `{toneMode}` is marked with "Doesn't use the tone". "Options" holds the [settings most people don't need](01-ai-text-cleanup.md#action-options): skipping short text, another model and creativity.
 
 ### Tones
 
@@ -109,6 +112,10 @@ The [writing styles](01-ai-text-cleanup.md#tones) an action can apply, stored in
 - ["No tone"](01-ai-text-cleanup.md#tones) is always available and not in the list
 - Fields save on blur and when the row or Settings closes
 
+### Dictionary
+
+Names and words Swor gets wrong: terms to spell correctly and replacements. See [Dictionary](08-dictionary.md).
+
 ### Data
 
 | Setting | Control | Store Field |
@@ -117,7 +124,7 @@ The [writing styles](01-ai-text-cleanup.md#tones) an action can apply, stored in
 
 Older transcripts are removed when a new one is saved. If a lower limit would remove some that are stored, a dialog says how many and asks first. The History page says when the limit is reached.
 
-History is one array in `history.json`. Every save rewrites the file. With transcripts of about 100 words, 1,000 take 1.5 MB and 10,000 take 15 MB, which a release build reads and writes in tens of milliseconds. The History page shows 100 at a time.
+History is one array in `history.json`. Every save rewrites the file, in a [safe way](../core/02-architecture.md#saving-files). With transcripts of about 100 words, 1,000 take 1.5 MB and 10,000 take 15 MB, which a release build reads and writes in tens of milliseconds. The History page shows 100 at a time.
 
 For the buttons see [Export / Import](07-export-import.md). A line below the buttons says that settings, API keys, notes and history are stored on this device.
 
@@ -126,6 +133,7 @@ For the buttons see [Export / Import](07-export-import.md). A line below the but
 | Setting | Control | Store Field | Purpose |
 |---------|---------|-------------|---------|
 | Microphone | Dropdown with a live level | `microphone` | The [microphone](00-recording-and-stt.md#microphone) for every recording. One that is missing stays selected as "Not connected" |
+| Sensitivity | Segmented: Automatic / Low / Medium (default) / High, with the live level and a line at the limit | `sensitivity` | What counts as [silence](00-recording-and-stt.md#sensitivity) |
 | Launch at login | Toggle | `launchAtLogin` | Creates/removes macOS LaunchAgent via `tauri-plugin-autostart` |
 | Run in background | Toggle | `runInBackground` | Closing the window hides to menu bar instead of quitting. Minimizing always hides to the menu bar, whatever this says, see [Minimize handling](03-floating-volume-window.md#minimize-handling) |
 
@@ -157,9 +165,12 @@ interface Settings {
   tones: Tone[]
   theme: "dark" | "light" | "system"
   dictationShortcut: string
+  shortcutMode: "toggle" | "hold"
+  cancelShortcut: string  // empty for none
   silenceStop: 0 | 2 | 3 | 5 | 10  // seconds, 0 is off
   afterDictation: "paste" | "copy"
   textEnding: "none" | "space" | "newline"
+  recordingSounds: boolean
   accessibilityExplained: boolean  // internal, never exported
   alwaysShowFloatWidget: boolean
   floatWidgetBg: string
@@ -181,12 +192,19 @@ interface Settings {
   intelligenceProvider: "openai" | "groq" | "custom"
   intelligenceModels: { openai: string; groq: string }
   aiActions: AIAction[]
+
+  // Dictionary
+  dictionaryTerms: string[]  // newest first
+  dictionaryReplacements: { id: string; heard: string[]; write: string }[]
+
+  // Intelligence, custom provider
   customIntelligenceEndpoint: string
   customIntelligenceApiKey: string
   customIntelligenceModel: string
 
   // System
   microphone: { deviceId: string; label: string } | null  // never exported
+  sensitivity: "auto" | "low" | "medium" | "high"
   historyLimit: 100 | 1000 | "all"
   launchAtLogin: boolean
   runInBackground: boolean

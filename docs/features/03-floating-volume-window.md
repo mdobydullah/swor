@@ -19,8 +19,8 @@ The floating volume window is a small always-on-top pill that appears during qui
 6. If external (!isSelf): enterRecordingKeepalive(): make the main window an
    invisible, click-through, floating-level overlay so WebKit cannot suspend it
 7. showVolumeFloat(): show + position the pill window
-8. Start MediaRecorder; audio chunks are transcribed in parallel
-9. User presses the shortcut again (or silence auto-stops, after 3s unless changed). The last chunk is
+8. Play the start sound if sounds are on, then start MediaRecorder; audio chunks are transcribed in parallel
+9. User presses the shortcut again or lets go of it in "Hold to talk" (or silence auto-stops, after 3s unless changed). The last chunk is
    included, unless nothing was heard since the previous one
 10. Float shows the processing state
 11. All chunks joined -> LLM cleanup
@@ -73,8 +73,50 @@ History keeps the text without the addition.
 
 Quick record stops after 2, 3, 5 or 10 seconds without sound (default 3), checked twice a
 second. With Off only the shortcut or the float stops it. There is no maximum duration: a
-recording that is left running goes on. A silent stretch is not split into chunks, so hours of
-silence become one large upload that a service may refuse.
+recording that is left running goes on. Silence is cut into chunks of
+[at most 5.5 minutes](00-recording-and-stt.md#audiorecorderservicets) and not sent anywhere.
+
+### Sounds
+
+Off by default. With "Sounds" in Settings → Preferences, quick record plays a short sound when it
+starts, stops, is cancelled or fails. Record and Notes have none. `soundService.ts` makes them with
+Web Audio in the main window, which stays alive during a recording. The volume is fixed and low.
+
+- **Start** (70 ms) plays while the paste target is saved and the float appears. The microphone is
+  only opened once it is over, so it is never in the recording. That makes the start about 0.1
+  seconds later. Without an audio output the recording starts after at most 0.4 seconds.
+- **Stop** and **cancel** play after the microphone is released.
+- **Error** plays when a quick record ends with nothing pasted or copied because something failed.
+
+### Hold to talk
+
+With "Hold to talk" in Settings → Preferences the recording runs while the shortcut is held and is
+transcribed and pasted when it is let go. The mic button of the float works as before and a press
+of the shortcut then stops the recording. What a press or release means is decided in
+`src/lib/shortcutPress.ts`.
+
+- **Less than 0.3 seconds** counts as an accident. The recording is cancelled without a message.
+  Falling back to "press to stop" would leave the microphone on after touching the keys by mistake.
+- **Letting go while the recording still starts** ends it as soon as the microphone is ready, which
+  is released again. If the start hasn't come that far, nothing starts.
+- **Repeated presses** from keys that stay down are ignored, in both modes.
+- **Order of letting go:** the end of the main key counts. Letting go of a modifier first changes
+  nothing until then.
+- **Stop after silence** doesn't apply while the keys are held. Holding says "I'm not done".
+- **If the release never arrives**, the recording can be ended with the float's stop button, by
+  pressing the shortcut again and letting go or by a full minute of silence, also when "Stop after
+  silence" is off. Swor can't tell a lost release from keys that are still held.
+
+This was checked on macOS. On Linux with X11 a held key can repeat as releases and presses, which
+would end the recording early.
+
+### Cancel shortcut
+
+An optional second shortcut that throws the running recording away, like the float's ×. Swor takes
+the key when a recording starts and gives it back when it ends, so Escape works as usual in other
+apps the rest of the time. It is also tried once when it is chosen, to say right away if the system
+refuses it. macOS reports exact combinations only: while ⌥D is held, Escape arrives as ⌥Escape. So
+both are registered. Once the recording has stopped and is being transcribed, it can't be cancelled.
 
 ### Paste target: self vs external ("paste at origin")
 
@@ -164,7 +206,7 @@ The float window is a **standalone HTML page** (`volume-float.html`) with **vani
 
 | State | Mark | Middle | Controls |
 |-------|------|--------|----------|
-| **Idle** (always-show only) | Mic button, starts a recording | The configured shortcut, "to dictate" | None |
+| **Idle** (always-show only) | Mic button, starts a recording | The configured shortcut, "to dictate". With "Hold to talk", "Hold" before it if there is room | None |
 | **Recording** | Red dot | Scrolling level history, timer | Pause, **Stop and paste** (solid; "Stop and copy" with copy only), Discard |
 | **Paused** | Amber pause icon | Frozen, dimmed history, timer | Resume (amber), Stop and paste, Discard |
 | **Processing** | Spinner | "Transcribing", final time | None |
@@ -208,7 +250,7 @@ The names and payload types live in `services/floatWindowService.ts` (`FloatEven
 |-------|---------|---------|
 | `recording-status` | `{ status: "idle" \| "recording" \| "paused" \| "processing" }` | Switch state (closes an open notice) |
 | `volume-level` | `{ level: number, elapsed: number }` | Level history + timer, 10 per second |
-| `float-config` | `{ bg, opacity, textColor, shortcut: string[], alwaysShow, pastes }` | Appearance, shortcut hint, what to do after a notice, name of the stop button |
+| `float-config` | `{ bg, opacity, textColor, shortcut: string[], holds, alwaysShow, pastes }` | Appearance, shortcut hint, what to do after a notice, name of the stop button |
 | `float-notice` | `{ kind: "error" \| "info", message: string }` | Show a notice |
 
 ### Rust -> Float
@@ -320,13 +362,13 @@ Getting a truly borderless transparent window on macOS requires all of:
 
 ```typescript
 // rejects with a reason for the user if the system refuses the shortcut
-registerDictationShortcut(shortcut, onTrigger): Promise<void>
-unregisterDictationShortcut(shortcut)
+registerShortcut(shortcut, { onPress, onRelease }): Promise<void>
+unregisterShortcut(shortcut)
 // external targets only; rejects if the clipboard write failed
 copyAndPaste(text, keepInClipboard): Promise<{ result: "pasted" } | { result: "copied", reason: string }>
 ```
 
-Shortcut can be customized in Settings -> Preferences. Re-registered whenever the setting changes. `AppLayout` keeps the reason for a refusal in `shortcutStore`, which Preferences shows.
+Shortcut can be customized in Settings -> Preferences. Re-registered whenever the setting changes. `useQuickRecordShortcuts` connects both shortcuts to quick record and keeps the reason for a refusal in `shortcutStore`, which Preferences shows.
 
 `src/lib/shortcut.ts` has the default (`DEFAULT_SHORTCUT`), turns key presses into shortcuts and shortcuts into key symbols. On macOS, Command is saved as `CommandOrControl` and Control as `Control`. Function keys work without a modifier. macOS only supports F1 to F20 as global shortcuts.
 

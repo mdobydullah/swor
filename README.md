@@ -14,9 +14,11 @@ Swor transcribes your voice, removes filler words, fixes errors and can rewrite 
 - **On-device transcription:** works offline after a one-time model download, with no account and no API key
 - **Bring your own keys:** or use OpenAI, Groq or any OpenAI-compatible endpoint
 - **Quick record:** press a global shortcut (`Alt+D`, Option+D on macOS) in any app, speak and the text is pasted where your cursor was. It can also stay on the clipboard only
+- **Hold to talk:** or hold the shortcut while you speak and let go to paste. A second shortcut can throw a recording away
+- **Dictionary:** list the names and jargon you use and what to write instead of words that come out wrong
 - **Microphone:** use the system default or choose one, with a level to check that it works
 - **Floating pill:** a small always-on-top window shows the recording and has pause, stop and discard buttons
-- **AI cleanup:** removes filler words, fixes errors and adds punctuation. You can edit the prompt or add your own actions
+- **AI cleanup:** removes filler words, fixes errors and adds punctuation. You can edit the prompt or add your own actions, each with its own model if you like
 - **Tones:** Casual, Formal, Email, SMS, Pure Bangla, To English, Expand and Simplify. Edit them or add your own. Swor starts with No tone, which keeps your own style
 - **Languages:** starts with English. Add any language Whisper or the on-device models know or a custom code
 - **Notes:** write or dictate notes and sort them into folders

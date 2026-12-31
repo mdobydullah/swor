@@ -115,7 +115,9 @@ JSON has every stored field. Markdown is for reading: a heading with the date, t
 4. Check each setting against its Zod schema (`parseSettings`). Unknown settings are ignored. An invalid value is dropped and the current one stays. Settings missing from the file stay as they are
    - `languages`: entries with an invalid or repeated code are dropped. If the file has no usable list (such as an older export), the current list stays and the file's default language is added to it
    - `tones`: entries without a usable id or name are dropped, long texts are cut, repeated names get a number and missing built-in tones are added. The id `none` and the name "No tone" are reserved
-   - `aiActions`: incomplete and repeated entries are dropped
+   - `aiActions`: incomplete and repeated entries are dropped. An unusable [option](01-ai-text-cleanup.md#action-options) goes back to its default
+   - `dictionaryTerms` and `dictionaryReplacements`: unusable and repeated entries are dropped. The lists replace the current ones and may be empty
+   - `cancelShortcut`: removed if it would be the same as the dictation shortcut. The result says so
    - `historyLimit`: not applied if it would remove stored transcripts. The result says so
    - A `defaultToneMode` that isn't in the list is kept. Preferences and the tone menu name the tone used instead
 5. Apply the rest in a single `useSettingsStore.setState()`
