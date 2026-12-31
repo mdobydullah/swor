@@ -350,12 +350,15 @@ function NoteEditor({ noteId }: NoteEditorProps) {
   const contentValueRef = useRef(content);
   contentValueRef.current = content;
 
+  // Only when another note opens: a save changes the note too and must not undo newer typing
+  const openedId = note?.id;
   useEffect(() => {
-    if (note) {
-      setTitle(note.title);
-      setContent(note.content);
+    const opened = useNotesStore.getState().notes.find((n) => n.id === openedId);
+    if (opened) {
+      setTitle(opened.title);
+      setContent(opened.content);
     }
-  }, [note?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [openedId]);
 
   const debouncedSave = useCallback(
     (updates: { title?: string; content?: string }) => {
@@ -634,8 +637,9 @@ export function NotesPage() {
   function isDescendant(folderId: string, ancestorId: string): boolean {
     let current = folders.find((f) => f.id === folderId);
     while (current) {
-      if (current.parentId === ancestorId) return true;
-      current = current.parentId ? folders.find((f) => f.id === current!.parentId) : undefined;
+      const { parentId } = current;
+      if (parentId === ancestorId) return true;
+      current = parentId ? folders.find((f) => f.id === parentId) : undefined;
     }
     return false;
   }
@@ -732,7 +736,7 @@ export function NotesPage() {
   useEffect(() => {
     void loadFolders();
     void loadNoteCounts();
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [loadFolders, loadNoteCounts]);
 
   useEffect(() => {
     if (selectedFolderId) {

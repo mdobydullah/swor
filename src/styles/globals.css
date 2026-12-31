@@ -1,4 +1,11 @@
-@import "tailwindcss";
+/* What `@import "tailwindcss"` does, except that class names are looked for in src only. By default
+   every file of the project is read, so a word in the docs could change the stylesheet. */
+@layer theme, base, components, utilities;
+@import "tailwindcss/theme.css" layer(theme);
+@import "tailwindcss/preflight.css" layer(base);
+@layer utilities {
+  @tailwind utilities source("..");
+}
 
 /* Class-based dark mode for Tailwind v4 */
 @custom-variant dark (&:where(.dark, .dark *));
