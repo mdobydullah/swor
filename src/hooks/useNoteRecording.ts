@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { getToneInUse } from "../lib/tones";
 import * as audioRecorderSvc from "../services/audioRecorderService";
+import { describeMissingMicrophone } from "../services/microphoneService";
 import { describeSTTProblem, getSTTConfig, transcribeChunk } from "../services/sttService";
 import type { STTConfig } from "../services/sttService";
 import { useRecordingStore } from "../stores/recordingStore";
@@ -16,6 +17,8 @@ import { useSTTReadiness } from "./useSTTReadiness";
 export function useNoteRecording(onText: (text: string) => void) {
   const [isRecording, setIsRecording] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  /** Something to know about this recording that doesn't stop it. */
+  const [notice, setNotice] = useState<string | null>(null);
 
   const language = useRecordingStore((s) => s.language);
 
@@ -73,7 +76,7 @@ export function useNoteRecording(onText: (text: string) => void) {
     startRef.current = start;
 
     try {
-      await audioRecorderSvc.startRecording((chunk) => {
+      const missing = await audioRecorderSvc.startRecording((chunk) => {
         const transcribe = async () => {
           let text = "";
           try {
@@ -86,19 +89,11 @@ export function useNoteRecording(onText: (text: string) => void) {
         };
         chunkPromisesRef.current.push(transcribe());
       }, start);
+      if (missing) setNotice(describeMissingMicrophone(missing));
     } catch (err) {
       // Stopping already reset everything
       if (start.signal.aborted) return;
-      const msg = err instanceof Error ? err.message : String(err);
-      const isDenied =
-        msg.toLowerCase().includes("permission") ||
-        msg.toLowerCase().includes("denied") ||
-        msg.toLowerCase().includes("notallowed");
-      setError(
-        isDenied
-          ? "Microphone access denied. On macOS open System Settings → Privacy & Security → Microphone and allow this app."
-          : `Failed to start recording: ${msg}`
-      );
+      setError(audioRecorderSvc.describeMicError(err));
       setIsRecording(false);
     } finally {
       if (startRef.current === start) startRef.current = null;
@@ -109,6 +104,7 @@ export function useNoteRecording(onText: (text: string) => void) {
     startRef.current?.abort();
     startRef.current = null;
     setIsRecording(false);
+    setNotice(null);
     await audioRecorderSvc.stopRecording();
     await Promise.allSettled(chunkPromisesRef.current);
     tryFlushInOrder();
@@ -124,6 +120,7 @@ export function useNoteRecording(onText: (text: string) => void) {
 
     if (isChecking) return;
     setError(null);
+    setNotice(null);
     const settings = useSettingsStore.getState();
     const config = getSTTConfig(settings, language);
 
@@ -142,5 +139,5 @@ export function useNoteRecording(onText: (text: string) => void) {
     };
   }, []);
 
-  return { toggleRecording, isRecording, error, engine, setupProblem };
+  return { toggleRecording, isRecording, error, notice, engine, setupProblem };
 }

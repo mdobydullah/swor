@@ -377,7 +377,7 @@ function NoteEditor({ noteId }: NoteEditorProps) {
     [debouncedSave]
   );
 
-  const { toggleRecording, isRecording, error, engine, setupProblem } =
+  const { toggleRecording, isRecording, error, notice, engine, setupProblem } =
     useNoteRecording(handleVoiceText);
 
   if (!note) return null;
@@ -415,6 +415,11 @@ function NoteEditor({ noteId }: NoteEditorProps) {
         />
       </div>
 
+      {notice && !error && (
+        <div className="px-5 pb-3">
+          <Callout tone="warning">{notice}</Callout>
+        </div>
+      )}
       {(error || setupProblem) && (
         <div className="px-5 pb-3">
           {error ? (

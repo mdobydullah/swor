@@ -17,7 +17,7 @@ import { useDownloadingModelId } from "../hooks/useLocalSttModels";
 import { useRecording } from "../hooks/useRecording";
 import { ENGINE_NAMES } from "../lib/engines";
 import { formatMegabytes, formatShortDuration } from "../lib/formatters";
-import { type STTProblem, findPacks } from "../lib/languages";
+import { type STTProblem, findPacks, suggestPacks } from "../lib/languages";
 import { cn } from "../lib/utils";
 import type { LocalModel } from "../services/localSttService";
 import { isInTauri } from "../services/sttService";
@@ -68,8 +68,11 @@ function SetupState({
 }>) {
   const languages = useSettingsStore((s) => s.languages);
   const downloadingId = useDownloadingModelId();
-  const choices = problem.needsDownload ? findPacks(models ?? [], language, languages) : [];
-  const downloading = choices.find((model) => model.id === downloadingId);
+  const choices = problem.needsDownload ? suggestPacks(models ?? [], language, languages) : [];
+  // Any model that helps, not only the suggested one
+  const downloading = problem.needsDownload
+    ? findPacks(models ?? [], language, languages).find((model) => model.id === downloadingId)
+    : undefined;
 
   if (downloading) {
     return (
@@ -229,6 +232,7 @@ export function RecordingPage() {
     pauseRecording,
     resumeRecording,
     error,
+    notice,
     chunkStatuses,
     subscribeToLevel,
     engine,
@@ -328,6 +332,11 @@ export function RecordingPage() {
             live={phase !== "paused"}
           />
           <div className="flex shrink-0 flex-col items-center px-8 pt-1 pb-5">
+            {notice && (
+              <Callout tone="warning" className="mb-3 w-full max-w-[640px]">
+                {notice}
+              </Callout>
+            )}
             {error && (
               <Callout tone="danger" className="mb-3 w-full max-w-[640px]">
                 {error}

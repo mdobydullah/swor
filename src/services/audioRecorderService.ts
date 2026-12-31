@@ -11,6 +11,9 @@
  *   WebM/MP4 file that any STT endpoint can decode independently.
  */
 
+import type { Microphone } from "../types/microphone";
+import { openMicrophone, releaseStream } from "./microphoneService";
+
 const SILENCE_THRESHOLD = 0.01; // RMS amplitude below which we consider silence
 const SILENCE_POLL_MS = 100;
 const SILENCE_DURATION_MS = 1_500; // 1.5 s of silence → emit current chunk
@@ -45,6 +48,83 @@ export interface RecordingOptions {
 
 let state: RecorderState | null = null;
 
+// ─── Who has the microphone ───
+
+/** Recordings that are starting or running. */
+let recordings = 0;
+const useListeners = new Set<() => void>();
+
+function countRecording(change: 1 | -1): void {
+  recordings += change;
+  for (const listener of useListeners) listener();
+}
+
+export function isRecorderBusy(): boolean {
+  return recordings > 0;
+}
+
+/** Call `listener` when a recording starts or ends, until the returned function is called. */
+export function onRecorderBusyChange(listener: () => void): () => void {
+  useListeners.add(listener);
+  return () => {
+    useListeners.delete(listener);
+  };
+}
+
+// ─── Level ───
+
+interface Level {
+  /** 0 to 1, scaled so typical speech is about 0.5. */
+  level: number;
+  isSilent: boolean;
+}
+
+/** Reads how loud a stream is right now. This is the only definition of silence. */
+function createLevelReader(stream: MediaStream): { context: AudioContext; read: () => Level } {
+  const context = new AudioContext();
+  const analyser = context.createAnalyser();
+  analyser.fftSize = 512;
+  context.createMediaStreamSource(stream).connect(analyser);
+  const buffer = new Float32Array(analyser.frequencyBinCount);
+
+  function read(): Level {
+    analyser.getFloatTimeDomainData(buffer);
+    let sum = 0;
+    for (const s of buffer) sum += s * s;
+    const rms = Math.sqrt(sum / buffer.length);
+    return { level: Math.min(1, rms * 8), isSilent: rms < SILENCE_THRESHOLD };
+  }
+  return { context, read };
+}
+
+/**
+ * Listen to the chosen microphone without recording. Resolves once it is open. Aborting the signal
+ * releases it, also while it is still being opened.
+ */
+export async function monitorMicrophone(
+  onLevel: (level: number) => void,
+  signal: AbortSignal
+): Promise<void> {
+  const { stream } = await openMicrophone();
+  if (signal.aborted) {
+    releaseStream(stream);
+    return;
+  }
+  const { context, read } = createLevelReader(stream);
+  const interval = setInterval(() => onLevel(read().level), SILENCE_POLL_MS);
+  signal.addEventListener(
+    "abort",
+    () => {
+      clearInterval(interval);
+      void context.close();
+      releaseStream(stream);
+    },
+    { once: true }
+  );
+}
+
+// ─── Recording ───
+
 function findMimeType(): string {
   const candidates = ["audio/webm;codecs=opus", "audio/mp4", "audio/webm"];
   return candidates.find((t) => MediaRecorder.isTypeSupported(t)) ?? "";
@@ -64,26 +144,38 @@ export function describeMicError(err: unknown): string {
   return `Failed to start recording: ${message}`;
 }
 
-function releaseStream(stream: MediaStream): void {
-  for (const track of stream.getTracks()) track.stop();
+/** The chosen microphone the user was last told about, so they are told once until it is back. */
+let reportedMissingId: string | null = null;
+
+function reportOnce(missing: Microphone | null): Microphone | null {
+  const id = missing?.deviceId ?? null;
+  const isNew = id !== reportedMissingId;
+  reportedMissingId = id;
+  return isNew ? missing : null;
 }
 
 /**
  * Start recording from the microphone.
  * `onChunkReady` is called with a chunk each time a silence gap or the 30 s rotation boundary is reached.
+ * Resolves to the chosen microphone if it isn't connected and the user hasn't been told yet.
  */
 export async function startRecording(
   onChunkReady: (chunk: AudioChunk) => void,
   options?: RecordingOptions
-): Promise<void> {
+): Promise<Microphone | null> {
   if (state !== null) await stopRecording();
 
-  const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+  countRecording(1);
+  let stream: MediaStream | null = null;
   try {
+    const opened = await openMicrophone();
+    stream = opened.stream;
     options?.signal?.throwIfAborted();
     recordStream(stream, onChunkReady, options);
+    return reportOnce(opened.missing);
   } catch (err) {
-    releaseStream(stream);
+    if (stream) releaseStream(stream);
+    countRecording(-1);
     throw err;
   }
 }
@@ -167,24 +259,13 @@ function recordStream(
   rotationInterval = startRotationInterval();
 
   // ─── Silence detection ───
-  const audioContext = new AudioContext();
-  const source = audioContext.createMediaStreamSource(stream);
-  const analyser = audioContext.createAnalyser();
-  analyser.fftSize = 512;
-  source.connect(analyser);
-  const buffer = new Float32Array(analyser.frequencyBinCount);
+  const { context: audioContext, read: readLevel } = createLevelReader(stream);
 
   const silenceInterval = setInterval(() => {
     if (mr?.state !== "recording" || isStopping || isPaused) return;
 
-    analyser.getFloatTimeDomainData(buffer);
-    let sum = 0;
-    for (const s of buffer) sum += s * s;
-    const rms = Math.sqrt(sum / buffer.length);
-
-    // Emit normalized volume level (0 to 1, scaled so typical speech ≈ 0.5)
-    const isSilent = rms < SILENCE_THRESHOLD;
-    options?.onVolumeLevel?.(Math.min(1, rms * 8), isSilent);
+    const { level, isSilent } = readLevel();
+    options?.onVolumeLevel?.(level, isSilent);
 
     if (!isSilent) {
       // Audio detected
@@ -237,6 +318,7 @@ function recordStream(
         void audioContext.close();
         releaseStream(stream);
         state = null;
+        countRecording(-1);
         onDone();
       };
       // When paused, mr is already inactive: call onFinalStop directly

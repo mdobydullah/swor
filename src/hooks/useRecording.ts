@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { getCustomName } from "../lib/languages";
 import { getToneInUse } from "../lib/tones";
 import * as audioRecorderSvc from "../services/audioRecorderService";
+import { describeMissingMicrophone } from "../services/microphoneService";
 import { describeSTTProblem, getSTTConfig, transcribeChunk } from "../services/sttService";
 import type { STTConfig } from "../services/sttService";
 import { useRecordingStore } from "../stores/recordingStore";
@@ -62,6 +63,8 @@ export function useRecording() {
 
   // UI state
   const [error, setError] = useState<string | null>(null);
+  /** Something to know about this recording that doesn't stop it. */
+  const [notice, setNotice] = useState<string | null>(null);
   const [chunkStatuses, setChunkStatuses] = useState<ChunkStatus[]>([]);
   const [isPaused, setIsPaused] = useState(false);
 
@@ -176,7 +179,7 @@ export function useRecording() {
     }
 
     try {
-      await audioRecorderSvc.startRecording(
+      const missing = await audioRecorderSvc.startRecording(
         (chunk) => {
           chunkPromisesRef.current.push(processChunk(chunk));
         },
@@ -187,19 +190,11 @@ export function useRecording() {
           },
         }
       );
+      if (missing) setNotice(describeMissingMicrophone(missing));
     } catch (err) {
       // Cancelling already reset everything
       if (signal.aborted) return;
-      const msg = err instanceof Error ? err.message : String(err);
-      const isDenied =
-        msg.toLowerCase().includes("permission") ||
-        msg.toLowerCase().includes("denied") ||
-        msg.toLowerCase().includes("notallowed");
-      setError(
-        isDenied
-          ? "Microphone access denied. On macOS open System Settings → Privacy & Security → Microphone and allow this app."
-          : `Failed to start recording: ${msg}`
-      );
+      setError(audioRecorderSvc.describeMicError(err));
       setIsRecording(false);
       stopTimer();
     }
@@ -258,6 +253,7 @@ export function useRecording() {
 
   async function startRecording(signal: AbortSignal) {
     setError(null);
+    setNotice(null);
     setChunkStatuses([]);
 
     // Read settings at call time (not via React subscriptions)
@@ -304,6 +300,7 @@ export function useRecording() {
     pauseRecording,
     resumeRecording,
     error,
+    notice,
     isRecording,
     isPaused,
     chunkStatuses,
