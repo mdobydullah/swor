@@ -64,6 +64,7 @@ All external API calls live in `src/services/`. Components and stores never call
 | **Shortcut** | `shortcutService.ts` | Global shortcut registration + clipboard + paste simulation |
 | **Float Window** | `floatWindowService.ts` | Show/hide the volume-float window |
 | **Permissions** | `permissionService.ts` | macOS permissions (microphone, pasting, System Events): check and request |
+| **Login Item** | `loginItemService.ts` | Opening Swor at login: real state, on and off |
 | **App** | `appService.ts` | App version |
 | **HTTP Proxy** | `src/lib/http.ts` | Routes fetch calls through Rust in Tauri, through Vite proxy in browser. Every request has a time limit |
 
@@ -121,6 +122,7 @@ Tauri commands exposed to the frontend:
 | `asr_list_models`, `asr_download_model`, `asr_delete_model` | `commands/asr.rs` | Manage on-device models |
 | `asr_check_ready`, `asr_transcribe` | `commands/asr.rs` | Transcribe on-device |
 | `check_accessibility_access`, `request_accessibility_access` | `commands/permissions.rs` | macOS paste permission |
+| `check_login_item` | `commands/login_item.rs` | Whether macOS blocks the login item or it points at another place |
 | `save_store` | `commands/storage.rs` | Save a store file without risking the old one |
 | `http_get`, `http_post` | `commands/http.rs` | Proxy HTTP requests through Rust (bypasses CORS), with a time limit |
 | `save_focus` | `commands/window.rs` | Choose the paste target (Swor or another app) before showing the float |

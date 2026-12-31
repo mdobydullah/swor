@@ -35,6 +35,8 @@ First release, for Macs with Apple Silicon and macOS 13 or later.
 - Export and import of settings and notes, export of history as Markdown or JSON
 - Settings → Permissions, which shows what macOS lets Swor do
 - Light and dark themes
+- Closing the window keeps Swor in the menu bar without a Dock icon. Quit it from the menu bar icon or with ⌘Q
+- Swor opens at login by default and waits in the menu bar. Turn off **Open at login** in **Settings → System** to stop that
 
 ### Known issues
 

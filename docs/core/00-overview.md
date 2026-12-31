@@ -59,8 +59,9 @@ swor/
 │   │   ├── useRecording.ts       # Record page
 │   │   ├── useNoteRecording.ts   # Voice input in Notes
 │   │   ├── useQuickRecord.ts     # Global shortcut: record, clean up, paste
+│   │   ├── useCloseToMenuBar.ts  # Closing the window keeps Swor running
 │   │   ├── useSTTReadiness.ts    # Can the chosen language be transcribed?
-│   │   └── useSystemSettings.ts  # Autostart, tray, minimize handling
+│   │   └── useSystemSettings.ts  # Login item at startup, minimize handling
 │   ├── services/                 # API calls and Tauri commands, see Architecture
 │   ├── stores/                   # Zustand stores
 │   ├── types/                    # Shared types
@@ -82,6 +83,7 @@ swor/
 │   │       ├── asr.rs            # On-device models and transcription
 │   │       ├── asr_packs.rs      # Catalog of the on-device models
 │   │       ├── http.rs           # HTTP GET and POST proxy (bypasses CORS)
+│   │       ├── login_item.rs     # Whether macOS opens Swor at login
 │   │       ├── paste.rs          # Paste into the target app
 │   │       ├── permissions.rs    # macOS permissions
 │   │       ├── window.rs         # Float, focus, tray, keeping the webview alive

@@ -289,8 +289,8 @@ The names and payload types live in `services/floatWindowService.ts` (`FloatEven
 | `expand_float_window(app, width, height)` | Grows the float for a notice (logical px) and remembers its place |
 | `collapse_float_window(app)` | Undoes `expand_float_window` |
 | `hide_dock_icon(app)` | Sets window `alpha=0` + click-through (kept **on-screen**, not off-screen) + restores a minimized window, which nobody sees because it is invisible by then + removes Dock icon + begins NSProcessInfo activity to prevent App Nap |
-| `show_main_window(app)` | Brings the main window to the front, leaving tray-hidden mode if needed. Keeps the position of a window that was only in the background |
-| `show_dock_icon(app)` | Restores window alpha + mouse events + position + Dock icon + ends background activity |
+| `show_main_window(app)` | Brings the main window to the front, leaving tray-hidden mode if needed. A window kept invisible for a recording stays invisible |
+| `show_dock_icon(app)` | Restores window alpha + mouse events + Dock icon + ends background activity. The position only if the window was hidden to the tray. Also used for a click on the Dock icon |
 
 **Statics:**
 - `PREV_APP_PID: AtomicI32`: saved PID of the paste target (`pub(crate)` for paste.rs)
@@ -340,9 +340,9 @@ Key facts:
 A real macOS minimize (yellow button) miniaturizes the window. WebKit then treats
 its page as hidden and slows timers to one tick a second, which breaks dictation.
 There is no `onMinimizeRequested` event in Tauri v2, so `useSystemSettings` polls
-`isMinimized()` whatever the settings and calls `hide_dock_icon()`. That makes the
+`isMinimized()` and calls `hide_dock_icon()`. That makes the
 window invisible first and then restores it, so its page counts as visible again.
-With **Run in background** on, the close (red) button goes to the tray too.
+The close (red) button [goes to the tray too](02-settings.md#system).
 
 ## macOS Transparency
 

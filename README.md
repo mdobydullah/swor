@@ -90,7 +90,7 @@ macOS then [asks for the permissions again](#after-an-update-or-a-rebuild).
 
 ### Uninstall
 
-1. Turn off **Launch at login** in **Settings → System** and quit Swor.
+1. Turn off **Open at login** in **Settings → System** and quit Swor.
 2. Move Swor from **Applications** to the Trash.
 3. Delete `~/Library/Application Support/app.swor.dictate`. It holds your settings, API keys, notes, history and downloaded models.
 4. If you deleted the app before step 1, also delete `~/Library/LaunchAgents/Swor.plist`.
@@ -142,7 +142,19 @@ tccutil reset Accessibility app.swor.dictate
 
 When you run `npm run tauri dev`, macOS gives these permissions to the terminal or IDE that started Swor. Allow that app instead.
 
-**Minimizing** the window hides Swor in the menu bar. Click its icon there to reopen the window. **Known issue:** quick record may not start reliably after that. If it doesn't, leave the window open behind other apps instead.
+## Closing the Window
+
+**Closing** the window keeps Swor in the menu bar, ready for your shortcut. The Dock icon goes away until you open the window again: click the menu bar icon or open Swor from **Applications**.
+
+**Quitting:** right-click the menu bar icon and choose **Quit Swor** or press ⌘Q while the window is open.
+
+**Minimizing** the window always hides Swor in the menu bar. **Known issue:** quick record may not start reliably after that. If it doesn't, leave the window open behind other apps instead.
+
+## Opening at Login
+
+Swor opens at login by default and waits in the menu bar without showing its window. macOS tells you about it with a "background item added" notification the first time. To stop it, turn off **Open at login** in **Settings → System**.
+
+You can also switch Swor off in **System Settings → General → Login Items**. It then stays off until you switch it on again.
 
 ## Privacy
 

@@ -17,7 +17,7 @@ Swor supports multiple STT (speech-to-text) providers. Users choose their provid
 
 ### Default provider
 
-New installs start with On-device. Browser dev mode, where it can't run, starts with Groq. The default lives in `settingsStore` and is only saved once the user changes a setting. Saved settings keep their provider. Settings saved before that field existed mean Groq.
+New installs start with On-device. Browser dev mode, where it can't run, starts with Groq. The default lives in `settingsStore` and is saved with the other settings. Saved settings keep their provider. Settings saved before that field existed mean Groq.
 
 ### Provider Configuration
 

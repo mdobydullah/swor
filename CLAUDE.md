@@ -48,6 +48,7 @@ See [docs/core/00-overview.md](docs/core/00-overview.md) for the full tech stack
 | Shortcut | `src/services/shortcutService.ts` | Global shortcut + clipboard + paste. Key names and capture are in `src/lib/shortcut.ts`, presses and holds in `src/lib/shortcutPress.ts` |
 | Float | `src/services/floatWindowService.ts` | Volume-float window show/hide |
 | Permissions | `src/services/permissionService.ts` | macOS microphone, Accessibility and Automation permissions: check and request. The only place for it |
+| Login item | `src/services/loginItemService.ts` | Open at login: the real state in macOS, on and off. The only caller of the autostart plugin |
 | HTTP | `src/lib/http.ts` | CORS proxy (Rust in Tauri, Vite proxy in browser) and `withTimeout` |
 | Export/Import | `src/services/exportImportService.ts` | Settings & notes export (JSON) / import, history export, with native file dialogs. Fields and their checks are in `src/lib/settingsSchema.ts`, old formats in `src/lib/settingsMigration.ts` |
 | Notes Storage | `src/services/notesStorageService.ts` | Notes & folders CRUD (Tauri Store + localStorage fallback) |

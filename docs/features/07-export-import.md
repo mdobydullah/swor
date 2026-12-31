@@ -48,7 +48,7 @@ Manual export and import of files, with native file dialogs. There is no cloud s
 }
 ```
 
-Includes every setting in `settingsStore` except those in `NOT_EXPORTED` in `src/lib/settingsSchema.ts` (`accessibilityExplained` and `microphone`, which belong to one computer: a microphone's id means nothing on another). Importing keeps the current microphone. A new setting is exported by itself and needs an entry in `FIELDS` there to compile.
+Includes every setting in `settingsStore` except those in `NOT_EXPORTED` in `src/lib/settingsSchema.ts` (`accessibilityExplained`, `closeExplained`, `loginItemSynced` and `microphone`, which belong to one computer: a microphone's id means nothing on another). Importing keeps the current microphone. A new setting is exported by itself and needs an entry in `FIELDS` there to compile.
 
 **Warning:** API keys are included in the export as plain text. Users should not share these files publicly.
 
