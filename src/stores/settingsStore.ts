@@ -5,10 +5,13 @@ import { DEFAULT_INTELLIGENCE_MODELS, DEFAULT_TRANSCRIPTION_MODELS } from "../li
 import { DEFAULT_LANGUAGES, LEGACY_LANGUAGES, type SavedLanguage } from "../lib/languages";
 import { isRecord, migrateSettings } from "../lib/settingsMigration";
 import { DEFAULT_SHORTCUT } from "../lib/shortcut";
+import type { ShortcutMode } from "../lib/shortcutPress";
+import type { Sensitivity } from "../lib/silence";
 import { createTauriStorage } from "../lib/tauriStorage";
 import { DEFAULT_TONES, DEFAULT_TONE_ID, LEGACY_TONE_ID } from "../lib/tones";
 import { isInTauri } from "../services/sttService";
 import type { AIAction } from "../types/aiAction";
+import type { Replacement } from "../types/dictionary";
 import type { Microphone } from "../types/microphone";
 import type { Tone } from "../types/tone";
 
@@ -63,6 +66,9 @@ export interface Settings {
   intelligenceProvider: Provider;
   intelligenceModels: Record<HostedProvider, string>;
   aiActions: AIAction[];
+  /** Words and names to spell like this, newest first. */
+  dictionaryTerms: string[];
+  dictionaryReplacements: Replacement[];
 
   customTranscriptionEndpoint: string;
   customTranscriptionApiKey: string;
@@ -73,10 +79,17 @@ export interface Settings {
 
   /** Null for the system default. Kept while it isn't connected. */
   microphone: Microphone | null;
+  /** What counts as silence. Only the recorder needs it. */
+  sensitivity: Sensitivity;
   dictationShortcut: string;
+  shortcutMode: ShortcutMode;
+  /** Throws the running shortcut recording away. Empty for none. */
+  cancelShortcut: string;
   silenceStop: SilenceStop;
   afterDictation: AfterDictation;
   textEnding: TextEnding;
+  /** Whether shortcut recordings make a sound when they start and end. */
+  recordingSounds: boolean;
   /**
    * Whether the user was told why pasting needs macOS's permission. Replaces
    * `hasSeenAccessibilityModal`, which older versions set without showing anything.
@@ -107,6 +120,8 @@ interface SettingsStore extends Settings {
   setIntelligenceProvider: (provider: Provider) => void;
   setIntelligenceModel: (provider: HostedProvider, model: string) => void;
   setAiActions: (actions: AIAction[]) => void;
+  setDictionaryTerms: (terms: string[]) => void;
+  setDictionaryReplacements: (replacements: Replacement[]) => void;
   setCustomTranscriptionEndpoint: (v: string) => void;
   setCustomTranscriptionApiKey: (v: string) => void;
   setCustomTranscriptionModel: (v: string) => void;
@@ -114,10 +129,14 @@ interface SettingsStore extends Settings {
   setCustomIntelligenceApiKey: (v: string) => void;
   setCustomIntelligenceModel: (v: string) => void;
   setMicrophone: (microphone: Microphone | null) => void;
+  setSensitivity: (sensitivity: Sensitivity) => void;
   setDictationShortcut: (shortcut: string) => void;
+  setShortcutMode: (mode: ShortcutMode) => void;
+  setCancelShortcut: (shortcut: string) => void;
   setSilenceStop: (seconds: SilenceStop) => void;
   setAfterDictation: (value: AfterDictation) => void;
   setTextEnding: (ending: TextEnding) => void;
+  setRecordingSounds: (enabled: boolean) => void;
   setAccessibilityExplained: (explained: boolean) => void;
   setAutoSaveHistory: (enabled: boolean) => void;
   setHistoryLimit: (limit: HistoryLimit) => void;
@@ -173,6 +192,8 @@ export const useSettingsStore = create<SettingsStore>()(
       intelligenceProvider: "groq",
       intelligenceModels: DEFAULT_INTELLIGENCE_MODELS,
       aiActions: DEFAULT_AI_ACTIONS,
+      dictionaryTerms: [],
+      dictionaryReplacements: [],
 
       customTranscriptionEndpoint: "",
       customTranscriptionApiKey: "",
@@ -182,10 +203,14 @@ export const useSettingsStore = create<SettingsStore>()(
       customIntelligenceModel: "",
 
       microphone: null,
+      sensitivity: "medium",
       dictationShortcut: DEFAULT_SHORTCUT,
+      shortcutMode: "toggle",
+      cancelShortcut: "",
       silenceStop: 3,
       afterDictation: "paste",
       textEnding: "none",
+      recordingSounds: false,
       accessibilityExplained: false,
       autoSaveHistory: true,
       historyLimit: 100,
@@ -211,6 +236,8 @@ export const useSettingsStore = create<SettingsStore>()(
       setIntelligenceModel: (provider, model) =>
         set((s) => ({ intelligenceModels: { ...s.intelligenceModels, [provider]: model } })),
       setAiActions: (actions) => set({ aiActions: actions }),
+      setDictionaryTerms: (terms) => set({ dictionaryTerms: terms }),
+      setDictionaryReplacements: (replacements) => set({ dictionaryReplacements: replacements }),
       setCustomTranscriptionEndpoint: (v) => set({ customTranscriptionEndpoint: v }),
       setCustomTranscriptionApiKey: (v) => set({ customTranscriptionApiKey: v }),
       setCustomTranscriptionModel: (v) => set({ customTranscriptionModel: v }),
@@ -218,10 +245,14 @@ export const useSettingsStore = create<SettingsStore>()(
       setCustomIntelligenceApiKey: (v) => set({ customIntelligenceApiKey: v }),
       setCustomIntelligenceModel: (v) => set({ customIntelligenceModel: v }),
       setMicrophone: (microphone) => set({ microphone }),
+      setSensitivity: (sensitivity) => set({ sensitivity }),
       setDictationShortcut: (shortcut) => set({ dictationShortcut: shortcut }),
+      setShortcutMode: (mode) => set({ shortcutMode: mode }),
+      setCancelShortcut: (shortcut) => set({ cancelShortcut: shortcut }),
       setSilenceStop: (seconds) => set({ silenceStop: seconds }),
       setAfterDictation: (value) => set({ afterDictation: value }),
       setTextEnding: (ending) => set({ textEnding: ending }),
+      setRecordingSounds: (enabled) => set({ recordingSounds: enabled }),
       setAccessibilityExplained: (explained) => set({ accessibilityExplained: explained }),
       setAutoSaveHistory: (enabled) => set({ autoSaveHistory: enabled }),
       setHistoryLimit: (limit) => set({ historyLimit: limit }),

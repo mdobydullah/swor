@@ -3,6 +3,7 @@ import { historyToMarkdown } from "../lib/historyMarkdown";
 import { AUTO, type SavedLanguage, hasLanguage, sanitizeLanguages } from "../lib/languages";
 import { migrateSettings } from "../lib/settingsMigration";
 import { type ExportedSettings, getExportedSettings, parseSettings } from "../lib/settingsSchema";
+import { isSameShortcut } from "../lib/shortcut";
 import { useSettingsStore } from "../stores/settingsStore";
 import type { Note, NoteFolder } from "../types/note";
 import type { Transcript } from "../types/transcript";
@@ -190,11 +191,17 @@ export async function importSettings(): Promise<{
   // A lower limit would remove transcripts at the next save and nobody was asked
   const removesHistory = historyLimit !== undefined && countOverLimit(count, historyLimit) > 0;
 
+  const cancelShortcut = others.cancelShortcut ?? current.cancelShortcut;
+  const hasShortcutConflict =
+    cancelShortcut !== "" &&
+    isSameShortcut(cancelShortcut, others.dictationShortcut ?? current.dictationShortcut);
+
   // In a single batch. A default tone that isn't in the list is kept: Preferences and Record say
   // which one is used instead.
   useSettingsStore.setState({
     ...others,
     ...(historyLimit !== undefined && !removesHistory && { historyLimit }),
+    ...(hasShortcutConflict && { cancelShortcut: "" }),
     languages: settings.languages ?? getLanguagesWithDefault(settings.defaultLanguage),
   });
 
@@ -204,6 +211,9 @@ export async function importSettings(): Promise<{
       ? [
           `Keep history wasn't changed, because that would remove some of your ${count} transcripts.`,
         ]
+      : []),
+    ...(hasShortcutConflict
+      ? ["The cancel shortcut was removed, because it is the same as the dictation shortcut."]
       : []),
   ];
   return { success: true, skipped: skipped.length > 0 ? skipped.join(" ") : undefined };
