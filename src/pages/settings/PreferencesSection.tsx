@@ -18,7 +18,12 @@ import {
 import { DEFAULT_SHORTCUT, keyboardEventToShortcut } from "../../lib/shortcut";
 import { describeReplacedTone, getSelectableTones, getToneLabel } from "../../lib/tones";
 import { cn } from "../../lib/utils";
-import { useSettingsStore } from "../../stores/settingsStore";
+import {
+  type AfterDictation,
+  type SilenceStop,
+  type TextEnding,
+  useSettingsStore,
+} from "../../stores/settingsStore";
 import { useShortcutStore } from "../../stores/shortcutStore";
 import { LanguagesGroup } from "./LanguagesGroup";
 import { useFlash } from "./useFlash";
@@ -271,7 +276,42 @@ function ShortcutGroup() {
           </>
         )}
       </SettingsRow>
+      <SilenceStopRow />
     </SettingsGroup>
+  );
+}
+
+const SILENCE_STOPS: readonly SilenceStop[] = [0, 2, 3, 5, 10];
+
+function SilenceStopRow() {
+  const silenceStop = useSettingsStore((s) => s.silenceStop);
+  const setSilenceStop = useSettingsStore((s) => s.setSilenceStop);
+
+  return (
+    <SettingsRow
+      label="Stop after silence"
+      help={
+        silenceStop === 0
+          ? "A shortcut recording runs until you press the shortcut again or stop it in the widget. There is no time limit."
+          : "Ends a shortcut recording when it hears nothing for this long, also before you start speaking. Background noise can count as sound."
+      }
+    >
+      <Select
+        aria-label="Stop after silence"
+        className="w-32"
+        value={silenceStop}
+        onChange={(e) => {
+          const next = SILENCE_STOPS.find((seconds) => String(seconds) === e.target.value);
+          if (next !== undefined) setSilenceStop(next);
+        }}
+      >
+        {SILENCE_STOPS.map((seconds) => (
+          <option key={seconds} value={seconds}>
+            {seconds === 0 ? "Off" : `${seconds} seconds`}
+          </option>
+        ))}
+      </Select>
+    </SettingsRow>
   );
 }
 
@@ -435,20 +475,82 @@ function FloatWidgetGroup() {
 
 // ─── What happens to the text ───
 
+const DELIVERIES: readonly { value: AfterDictation; label: string }[] = [
+  { value: "paste", label: "Paste into the active app" },
+  { value: "copy", label: "Copy to clipboard only" },
+];
+
+const TEXT_ENDINGS: readonly { value: TextEnding; label: string }[] = [
+  { value: "none", label: "Nothing" },
+  { value: "space", label: "A space" },
+  { value: "newline", label: "A new line" },
+];
+
 function TextGroup() {
+  const afterDictation = useSettingsStore((s) => s.afterDictation);
+  const setAfterDictation = useSettingsStore((s) => s.setAfterDictation);
+  const textEnding = useSettingsStore((s) => s.textEnding);
+  const setTextEnding = useSettingsStore((s) => s.setTextEnding);
   const keepInClipboard = useSettingsStore((s) => s.keepInClipboard);
   const setKeepInClipboard = useSettingsStore((s) => s.setKeepInClipboard);
   const autoSaveHistory = useSettingsStore((s) => s.autoSaveHistory);
   const setAutoSaveHistory = useSettingsStore((s) => s.setAutoSaveHistory);
 
   return (
-    <SettingsGroup title="Clipboard and history">
-      <SwitchRow
-        label="Keep transcription in clipboard"
-        help="When off, the text you copied before is put back after pasting. Dictated text stays if pasting fails or there was no text to put back."
-        checked={keepInClipboard}
-        onChange={setKeepInClipboard}
-      />
+    <SettingsGroup title="Dictated text" description="For shortcut recordings.">
+      <SettingsRow
+        label="After dictating"
+        help={
+          afterDictation === "copy" &&
+          "You paste the text yourself, so nothing is added to it and it stays on the clipboard."
+        }
+      >
+        <Select
+          aria-label="After dictating"
+          className="w-56"
+          value={afterDictation}
+          onChange={(e) => {
+            const next = DELIVERIES.find(({ value }) => value === e.target.value);
+            if (next) setAfterDictation(next.value);
+          }}
+        >
+          {DELIVERIES.map(({ value, label }) => (
+            <option key={value} value={value}>
+              {label}
+            </option>
+          ))}
+        </Select>
+      </SettingsRow>
+      {afterDictation === "paste" && (
+        <>
+          <SettingsRow
+            label="Add after the text"
+            help="Keeps the next dictation from sticking to this one"
+          >
+            <Select
+              aria-label="Add after the text"
+              className="w-32"
+              value={textEnding}
+              onChange={(e) => {
+                const next = TEXT_ENDINGS.find(({ value }) => value === e.target.value);
+                if (next) setTextEnding(next.value);
+              }}
+            >
+              {TEXT_ENDINGS.map(({ value, label }) => (
+                <option key={value} value={value}>
+                  {label}
+                </option>
+              ))}
+            </Select>
+          </SettingsRow>
+          <SwitchRow
+            label="Keep transcription in clipboard"
+            help="When off, the text you copied before is put back after pasting. Dictated text stays if pasting fails or there was no text to put back."
+            checked={keepInClipboard}
+            onChange={setKeepInClipboard}
+          />
+        </>
+      )}
       <SwitchRow
         label="Auto-save to history"
         help="Save shortcut recordings to history automatically"

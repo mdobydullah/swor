@@ -9,6 +9,7 @@ import { createTauriStorage } from "../lib/tauriStorage";
 import { DEFAULT_TONES, DEFAULT_TONE_ID, LEGACY_TONE_ID } from "../lib/tones";
 import { isInTauri } from "../services/sttService";
 import type { AIAction } from "../types/aiAction";
+import type { Microphone } from "../types/microphone";
 import type { Tone } from "../types/tone";
 
 /** Providers with a fixed address. Each keeps its own model choice. */
@@ -18,6 +19,18 @@ export type Provider = HostedProvider | "custom";
 
 /** Transcription can also run on this device; the LLM ("intelligence") provider cannot. */
 export type TranscriptionProvider = Provider | "local";
+
+/** Seconds without sound that end a shortcut recording. 0 is never. */
+export type SilenceStop = 0 | 2 | 3 | 5 | 10;
+
+/** What happens to the text of a shortcut recording. "copy" never presses any keys. */
+export type AfterDictation = "paste" | "copy";
+
+/** Goes after pasted text, so the next dictation doesn't stick to it. */
+export type TextEnding = "none" | "space" | "newline";
+
+/** How many transcripts History keeps. */
+export type HistoryLimit = 100 | 1000 | "all";
 
 const DEFAULT_AI_ACTIONS: AIAction[] = [
   {
@@ -58,13 +71,20 @@ export interface Settings {
   customIntelligenceApiKey: string;
   customIntelligenceModel: string;
 
+  /** Null for the system default. Kept while it isn't connected. */
+  microphone: Microphone | null;
   dictationShortcut: string;
+  silenceStop: SilenceStop;
+  afterDictation: AfterDictation;
+  textEnding: TextEnding;
   /**
    * Whether the user was told why pasting needs macOS's permission. Replaces
    * `hasSeenAccessibilityModal`, which older versions set without showing anything.
    */
   accessibilityExplained: boolean;
   autoSaveHistory: boolean;
+  /** Use `trimHistory` before lowering it. */
+  historyLimit: HistoryLimit;
   alwaysShowFloatWidget: boolean;
   floatWidgetBg: string;
   floatWidgetOpacity: number;
@@ -93,9 +113,14 @@ interface SettingsStore extends Settings {
   setCustomIntelligenceEndpoint: (v: string) => void;
   setCustomIntelligenceApiKey: (v: string) => void;
   setCustomIntelligenceModel: (v: string) => void;
+  setMicrophone: (microphone: Microphone | null) => void;
   setDictationShortcut: (shortcut: string) => void;
+  setSilenceStop: (seconds: SilenceStop) => void;
+  setAfterDictation: (value: AfterDictation) => void;
+  setTextEnding: (ending: TextEnding) => void;
   setAccessibilityExplained: (explained: boolean) => void;
   setAutoSaveHistory: (enabled: boolean) => void;
+  setHistoryLimit: (limit: HistoryLimit) => void;
   setAlwaysShowFloatWidget: (enabled: boolean) => void;
   setFloatWidgetBg: (bg: string) => void;
   setFloatWidgetOpacity: (v: number) => void;
@@ -156,9 +181,14 @@ export const useSettingsStore = create<SettingsStore>()(
       customIntelligenceApiKey: "",
       customIntelligenceModel: "",
 
+      microphone: null,
       dictationShortcut: DEFAULT_SHORTCUT,
+      silenceStop: 3,
+      afterDictation: "paste",
+      textEnding: "none",
       accessibilityExplained: false,
       autoSaveHistory: true,
+      historyLimit: 100,
       alwaysShowFloatWidget: false,
       floatWidgetBg: "",
       floatWidgetOpacity: 92,
@@ -187,9 +217,14 @@ export const useSettingsStore = create<SettingsStore>()(
       setCustomIntelligenceEndpoint: (v) => set({ customIntelligenceEndpoint: v }),
       setCustomIntelligenceApiKey: (v) => set({ customIntelligenceApiKey: v }),
       setCustomIntelligenceModel: (v) => set({ customIntelligenceModel: v }),
+      setMicrophone: (microphone) => set({ microphone }),
       setDictationShortcut: (shortcut) => set({ dictationShortcut: shortcut }),
+      setSilenceStop: (seconds) => set({ silenceStop: seconds }),
+      setAfterDictation: (value) => set({ afterDictation: value }),
+      setTextEnding: (ending) => set({ textEnding: ending }),
       setAccessibilityExplained: (explained) => set({ accessibilityExplained: explained }),
       setAutoSaveHistory: (enabled) => set({ autoSaveHistory: enabled }),
+      setHistoryLimit: (limit) => set({ historyLimit: limit }),
       setAlwaysShowFloatWidget: (enabled) => set({ alwaysShowFloatWidget: enabled }),
       setFloatWidgetBg: (bg) => set({ floatWidgetBg: bg }),
       setFloatWidgetOpacity: (v) => set({ floatWidgetOpacity: v }),

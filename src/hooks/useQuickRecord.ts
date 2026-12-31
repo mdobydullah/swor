@@ -19,12 +19,13 @@ import {
   showVolumeFloat,
 } from "../services/floatWindowService";
 import { cleanText, resolveIntelligence } from "../services/llmService";
-import { type PasteOutcome, copyAndPaste } from "../services/shortcutService";
+import { describeMissingMicrophone } from "../services/microphoneService";
+import { type PasteOutcome, copyAndPaste, copyText } from "../services/shortcutService";
 import { saveTranscript } from "../services/storageService";
 import { checkBackgroundSTTReady, getSTTConfig, transcribeChunk } from "../services/sttService";
 import type { STTConfig } from "../services/sttService";
 import { useRecordingStore } from "../stores/recordingStore";
-import { useSettingsStore } from "../stores/settingsStore";
+import { type Settings, type TextEnding, useSettingsStore } from "../stores/settingsStore";
 import type { Tone } from "../types/tone";
 
 export type QuickRecordStatus = "idle" | "recording" | "paused" | "processing";
@@ -37,7 +38,7 @@ interface SessionOutcome {
   notice: QuickRecordNotice | null;
 }
 
-const AUTO_STOP_SILENCE_MS = 3_000;
+const TEXT_ENDINGS: Record<TextEnding, string> = { none: "", space: " ", newline: "\n" };
 
 /**
  * Run the selected actions on dictated text. Without a usable Intelligence provider the text
@@ -88,6 +89,7 @@ function sendFloatConfig(): Promise<void> {
     textColor: settings.floatWidgetTextColor,
     shortcut: settings.dictationShortcut ? shortcutToBadges(settings.dictationShortcut) : [],
     alwaysShow: settings.alwaysShowFloatWidget,
+    pastes: settings.afterDictation === "paste",
   });
 }
 
@@ -96,11 +98,6 @@ async function restFloat(): Promise<void> {
   if (!useSettingsStore.getState().alwaysShowFloatWidget) return hideVolumeFloat();
   await sendToFloat("recording-status", { status: "idle" });
   await showVolumeFloat();
-}
-
-async function writeClipboard(text: string): Promise<void> {
-  const { writeText } = await import("@tauri-apps/plugin-clipboard-manager");
-  await writeText(text);
 }
 
 /** Paste shortcut as the user sees it on their keyboard. */
@@ -161,6 +158,7 @@ export function useQuickRecord() {
   const floatWidgetOpacity = useSettingsStore((s) => s.floatWidgetOpacity);
   const floatWidgetTextColor = useSettingsStore((s) => s.floatWidgetTextColor);
   const dictationShortcut = useSettingsStore((s) => s.dictationShortcut);
+  const afterDictation = useSettingsStore((s) => s.afterDictation);
 
   const chunkPromisesRef = useRef<Promise<void>[]>([]);
   const completedTextsRef = useRef<Map<number, string>>(new Map());
@@ -177,6 +175,8 @@ export function useQuickRecord() {
   const setupRef = useRef<Promise<void>>(Promise.resolve());
   // First thing that went wrong in this session.
   const failureRef = useRef<string | null>(null);
+  // Set when the system default had to stand in for the chosen microphone.
+  const missingMicRef = useRef<string | null>(null);
   const isPausedRef = useRef(false);
   const lastActivityRef = useRef<number>(Date.now());
   const autoStopTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
@@ -201,6 +201,7 @@ export function useQuickRecord() {
   useEffect(() => {
     void sendFloatConfig();
   }, [
+    afterDictation,
     alwaysShowFloatWidget,
     dictationShortcut,
     floatWidgetBg,
@@ -283,27 +284,48 @@ export function useQuickRecord() {
   );
 
   /** Put the text where the cursor was at record start. Rejects if it ended up nowhere. */
-  async function deliverText(text: string, keepInClipboard: boolean): Promise<PasteOutcome> {
+  async function pasteText(text: string, keepInClipboard: boolean): Promise<PasteOutcome> {
     if (selfTargetRef.current) {
       // Paste-at-origin: insert straight into Swor's own focused field.
       // No clipboard round-trip, no app switch.
       await hideVolumeFloat();
       if (insertTextIntoFocusedEl(focusedElRef.current, text)) return { result: "pasted" };
-      await writeClipboard(text);
+      await copyText(text);
       return { result: "copied", reason: "No text field was selected in Swor." };
     }
 
     return copyAndPaste(text, keepInClipboard);
   }
 
-  /** Clean up, paste and save what was transcribed. */
+  /** Paste or copy the text, as the user chose. Rejects if it ended up nowhere. */
+  async function deliverText(
+    text: string,
+    { afterDictation, textEnding, keepInClipboard }: Settings
+  ): Promise<{ result: PasteOutcome["result"]; message: string | null }> {
+    if (afterDictation === "copy") {
+      await copyText(text);
+      const message = `The text is on your clipboard. Press ${pasteKeys()} to paste it.`;
+      return { result: "copied", message };
+    }
+    const outcome = await pasteText(text + TEXT_ENDINGS[textEnding], keepInClipboard);
+    if (outcome.result === "pasted") return { result: "pasted", message: null };
+    const message = `Couldn't paste. The text is on your clipboard: press ${pasteKeys()} to paste it. ${outcome.reason}`;
+    return { result: "copied", message };
+  }
+
+  /** Clean up, deliver and save what was transcribed. */
   async function finishDictation(): Promise<SessionOutcome> {
     const rawText = rawTextRef.current;
     const failure = failureRef.current;
+    const missingMic = missingMicRef.current;
 
     if (!rawText.trim()) {
-      if (failure === null) return { result: null, notice: null };
-      return { result: "failed", notice: { kind: "error", message: failure } };
+      if (failure !== null) {
+        const message = [failure, missingMic].filter(Boolean).join("\n");
+        return { result: "failed", notice: { kind: "error", message } };
+      }
+      // Possibly why nothing was heard
+      return { result: null, notice: missingMic ? { kind: "info", message: missingMic } : null };
     }
 
     const settings = useSettingsStore.getState();
@@ -327,18 +349,17 @@ export function useQuickRecord() {
 
     let result: QuickRecordResult;
     try {
-      const outcome = await deliverText(finalText, settings.keepInClipboard);
+      const outcome = await deliverText(finalText, settings);
       result = outcome.result;
-      if (outcome.result === "copied") {
-        messages.unshift(
-          `Couldn't paste. The text is on your clipboard: press ${pasteKeys()} to paste it. ${outcome.reason}`
-        );
-      }
+      if (outcome.message !== null) messages.unshift(outcome.message);
     } catch (err) {
       result = "failed";
       kind = "error";
-      messages.unshift(`Couldn't paste or copy the text: ${errorMessage(err)}`);
+      const action = settings.afterDictation === "copy" ? "copy" : "paste or copy";
+      messages.unshift(`Couldn't ${action} the text: ${errorMessage(err)}`);
     }
+
+    if (missingMic !== null) messages.push(missingMic);
 
     if (settings.autoSaveHistory) {
       try {
@@ -460,7 +481,7 @@ export function useQuickRecord() {
       ];
     }
 
-    await audioRecorderSvc.startRecording(
+    const missing = await audioRecorderSvc.startRecording(
       (chunk) => {
         if (cancelledRef.current) return;
         // The last chunk arrives after stop(). When nothing was said since the
@@ -480,6 +501,7 @@ export function useQuickRecord() {
       }
     );
 
+    if (missing) missingMicRef.current = describeMissingMicrophone(missing);
     if (!sessionActiveRef.current) return;
 
     // Only now: waiting for the microphone permission prompt is not silence
@@ -490,12 +512,14 @@ export function useQuickRecord() {
       if (!isPausedRef.current) durationRef.current += 1;
     }, 1_000);
 
-    // Auto-stop on 3s silence, skipped while paused
+    // Auto-stop on silence, skipped while paused
     autoStopTimerRef.current = setInterval(() => {
+      const { silenceStop } = useSettingsStore.getState();
       if (
+        silenceStop > 0 &&
         sessionActiveRef.current &&
         !isPausedRef.current &&
-        Date.now() - lastActivityRef.current >= AUTO_STOP_SILENCE_MS
+        Date.now() - lastActivityRef.current >= silenceStop * 1_000
       ) {
         void stop();
       }
@@ -533,6 +557,7 @@ export function useQuickRecord() {
       isPausedRef.current = false;
       cancelledRef.current = false;
       failureRef.current = null;
+      missingMicRef.current = null;
       sessionActiveRef.current = true;
       setStatus("recording");
 

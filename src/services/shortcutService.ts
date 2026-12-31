@@ -67,6 +67,12 @@ const CLIPBOARD_RESTORE_DELAY_MS = 1_000;
 /** "copied" means the text is on the clipboard but the paste failed, for `reason`. */
 export type PasteOutcome = { result: "pasted" } | { result: "copied"; reason: string };
 
+/** Put text on the clipboard. Rejects if that fails. */
+export async function copyText(text: string): Promise<void> {
+  const { writeText } = await import("@tauri-apps/plugin-clipboard-manager");
+  await writeText(text);
+}
+
 /** Null when there is no text on the clipboard or it can't be read. */
 async function readClipboardText(): Promise<string | null> {
   try {
@@ -81,9 +87,8 @@ async function readClipboardText(): Promise<string | null> {
 async function restoreClipboard(previous: string, pasted: string): Promise<void> {
   await new Promise<void>((resolve) => setTimeout(resolve, CLIPBOARD_RESTORE_DELAY_MS));
   if ((await readClipboardText()) !== pasted) return;
-  const { writeText } = await import("@tauri-apps/plugin-clipboard-manager");
   // On failure the dictated text stays, which loses nothing more
-  await writeText(previous).catch(() => {});
+  await copyText(previous).catch(() => {});
 }
 
 /**
@@ -96,9 +101,8 @@ export async function copyAndPaste(text: string, keepInClipboard: boolean): Prom
     await navigator.clipboard.writeText(text);
     return { result: "copied", reason: "Automatic pasting needs the desktop app." };
   }
-  const { writeText } = await import("@tauri-apps/plugin-clipboard-manager");
   const previous = keepInClipboard ? null : await readClipboardText();
-  await writeText(text);
+  await copyText(text);
   try {
     // Atomically: hide float → restore focus → wait → Cmd+V (all Rust-side)
     await invoke("hide_and_paste");

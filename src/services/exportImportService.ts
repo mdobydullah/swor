@@ -1,10 +1,13 @@
 import { z } from "zod";
+import { historyToMarkdown } from "../lib/historyMarkdown";
 import { AUTO, type SavedLanguage, hasLanguage, sanitizeLanguages } from "../lib/languages";
 import { migrateSettings } from "../lib/settingsMigration";
 import { type ExportedSettings, getExportedSettings, parseSettings } from "../lib/settingsSchema";
 import { useSettingsStore } from "../stores/settingsStore";
 import type { Note, NoteFolder } from "../types/note";
+import type { Transcript } from "../types/transcript";
 import { getAllNotes, getFolders, saveFolders, saveNote } from "./notesStorageService";
+import { countOverLimit, getTranscriptCount, getTranscripts } from "./storageService";
 
 // ─── Export types ───
 
@@ -29,6 +32,14 @@ interface NotesExport {
   notes: Note[];
 }
 
+interface HistoryExport {
+  _type: "swor-history";
+  _version: 1;
+  exportedAt: string;
+  /** Newest first. */
+  transcripts: Transcript[];
+}
+
 // ─── Platform detection ───
 
 function isTauriAvailable(): boolean {
@@ -37,8 +48,18 @@ function isTauriAvailable(): boolean {
 
 // ─── Helpers: save file ───
 
-async function saveJsonFile(data: unknown, defaultName: string): Promise<boolean> {
-  const json = JSON.stringify(data, null, 2);
+interface FileKind {
+  name: string;
+  extension: string;
+  mimeType: string;
+}
+
+const JSON_FILE: FileKind = { name: "JSON", extension: "json", mimeType: "application/json" };
+const MARKDOWN_FILE: FileKind = { name: "Markdown", extension: "md", mimeType: "text/markdown" };
+
+/** Resolves to false when the user cancels. */
+async function saveTextFile(text: string, baseName: string, kind: FileKind): Promise<boolean> {
+  const defaultName = `${baseName}-${new Date().toISOString().slice(0, 10)}.${kind.extension}`;
 
   if (isTauriAvailable()) {
     const { save } = await import("@tauri-apps/plugin-dialog");
@@ -46,16 +67,16 @@ async function saveJsonFile(data: unknown, defaultName: string): Promise<boolean
 
     const path = await save({
       defaultPath: defaultName,
-      filters: [{ name: "JSON", extensions: ["json"] }],
+      filters: [{ name: kind.name, extensions: [kind.extension] }],
     });
     if (!path) return false;
 
-    await writeTextFile(path, json);
+    await writeTextFile(path, text);
     return true;
   }
 
   // Browser fallback
-  const blob = new Blob([json], { type: "application/json" });
+  const blob = new Blob([text], { type: kind.mimeType });
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
   a.href = url;
@@ -65,6 +86,10 @@ async function saveJsonFile(data: unknown, defaultName: string): Promise<boolean
   document.body.removeChild(a);
   URL.revokeObjectURL(url);
   return true;
+}
+
+function saveJsonFile(data: unknown, baseName: string): Promise<boolean> {
+  return saveTextFile(JSON.stringify(data, null, 2), baseName, JSON_FILE);
 }
 
 // ─── Helpers: open file ───
@@ -112,7 +137,7 @@ export async function exportSettings(): Promise<boolean> {
     settings: getExportedSettings(useSettingsStore.getState()),
   };
 
-  return saveJsonFile(data, `swor-settings-${new Date().toISOString().slice(0, 10)}.json`);
+  return saveJsonFile(data, "swor-settings");
 }
 
 // ─── Import settings ───
@@ -127,7 +152,7 @@ function getLanguagesWithDefault(defaultLanguage = AUTO): SavedLanguage[] {
   return [...languages, ...sanitizeLanguages([{ code: defaultLanguage }])];
 }
 
-function describeSkipped(dropped: string[], shortened: string[]): string | undefined {
+function describeSkipped(dropped: string[], shortened: string[]): string[] {
   const sentences: string[] = [];
   if (dropped.length > 0) {
     sentences.push(`These weren't valid, so your current ones were kept: ${dropped.join(", ")}.`);
@@ -135,7 +160,7 @@ function describeSkipped(dropped: string[], shortened: string[]): string | undef
   if (shortened.length > 0) {
     sentences.push(`Some entries weren't valid and were left out of: ${shortened.join(", ")}.`);
   }
-  return sentences.length > 0 ? sentences.join(" ") : undefined;
+  return sentences;
 }
 
 /** `skipped` says what in the file couldn't be used, written for the user. */
@@ -160,13 +185,46 @@ export async function importSettings(): Promise<{
   const { settings, dropped, shortened } = parseSettings(
     migrateSettings(file.data.settings, current)
   );
+  const { historyLimit, ...others } = settings;
+  const count = await getTranscriptCount();
+  // A lower limit would remove transcripts at the next save and nobody was asked
+  const removesHistory = historyLimit !== undefined && countOverLimit(count, historyLimit) > 0;
+
   // In a single batch. A default tone that isn't in the list is kept: Preferences and Record say
   // which one is used instead.
   useSettingsStore.setState({
-    ...settings,
+    ...others,
+    ...(historyLimit !== undefined && !removesHistory && { historyLimit }),
     languages: settings.languages ?? getLanguagesWithDefault(settings.defaultLanguage),
   });
-  return { success: true, skipped: describeSkipped(dropped, shortened) };
+
+  const skipped = [
+    ...describeSkipped(dropped, shortened),
+    ...(removesHistory
+      ? [
+          `Keep history wasn't changed, because that would remove some of your ${count} transcripts.`,
+        ]
+      : []),
+  ];
+  return { success: true, skipped: skipped.length > 0 ? skipped.join(" ") : undefined };
+}
+
+// ─── Export history ───
+
+/** JSON has every field. Markdown is for reading. Resolves to false when the user cancels. */
+export async function exportHistory(format: "json" | "markdown"): Promise<boolean> {
+  const transcripts = await getTranscripts();
+  if (format === "markdown") {
+    const text = historyToMarkdown(transcripts, useSettingsStore.getState().tones);
+    return saveTextFile(text, "swor-history", MARKDOWN_FILE);
+  }
+  const data: HistoryExport = {
+    _type: "swor-history",
+    _version: 1,
+    exportedAt: new Date().toISOString(),
+    transcripts,
+  };
+  return saveJsonFile(data, "swor-history");
 }
 
 // ─── Export notes ───
@@ -183,7 +241,7 @@ export async function exportNotes(): Promise<boolean> {
     notes,
   };
 
-  return saveJsonFile(data, `swor-notes-${new Date().toISOString().slice(0, 10)}.json`);
+  return saveJsonFile(data, "swor-notes");
 }
 
 // ─── Import notes ───

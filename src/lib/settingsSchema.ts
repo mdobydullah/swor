@@ -6,7 +6,10 @@ import { isValidShortcut } from "./shortcut";
 import { sanitizeTones } from "./tones";
 
 /** Settings that only make sense on this computer, so they never leave it. */
-const NOT_EXPORTED = ["accessibilityExplained"] as const satisfies readonly (keyof Settings)[];
+const NOT_EXPORTED = [
+  "accessibilityExplained",
+  "microphone",
+] as const satisfies readonly (keyof Settings)[];
 
 export type ExportedSettings = Omit<Settings, (typeof NOT_EXPORTED)[number]>;
 
@@ -88,6 +91,12 @@ const FIELDS: { [K in keyof ExportedSettings]: Field<K> } = {
   customIntelligenceModel: { label: "Custom Intelligence model", schema: z.string() },
 
   dictationShortcut: { label: "Dictation shortcut", schema: z.string().refine(isValidShortcut) },
+  silenceStop: {
+    label: "Stop after silence",
+    schema: z.union([z.literal(0), z.literal(2), z.literal(3), z.literal(5), z.literal(10)]),
+  },
+  afterDictation: { label: "After dictating", schema: z.enum(["paste", "copy"]) },
+  textEnding: { label: "Add after the text", schema: z.enum(["none", "space", "newline"]) },
   alwaysShowFloatWidget: { label: "Always show the floating widget", schema: z.boolean() },
   floatWidgetBg: {
     label: "Widget background",
@@ -97,6 +106,10 @@ const FIELDS: { [K in keyof ExportedSettings]: Field<K> } = {
   floatWidgetTextColor: { label: "Widget text color", schema: z.union([z.literal(""), hexColor]) },
   keepInClipboard: { label: "Keep transcription in clipboard", schema: z.boolean() },
   autoSaveHistory: { label: "Auto-save to history", schema: z.boolean() },
+  historyLimit: {
+    label: "Keep history",
+    schema: z.union([z.literal(100), z.literal(1000), z.literal("all")]),
+  },
   launchAtLogin: { label: "Launch at login", schema: z.boolean() },
   runInBackground: { label: "Run in background", schema: z.boolean() },
 };

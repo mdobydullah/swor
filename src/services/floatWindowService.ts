@@ -23,6 +23,8 @@ export interface FloatConfig {
   shortcut: string[];
   /** Whether the float stays on screen when idle. */
   alwaysShow: boolean;
+  /** Whether stopping pastes the text rather than only copying it. */
+  pastes: boolean;
 }
 
 /** Events sent to the float. */

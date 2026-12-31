@@ -1,8 +1,8 @@
 import { LazyStore } from "@tauri-apps/plugin-store";
+import { type HistoryLimit, useSettingsStore } from "../stores/settingsStore";
 import type { Transcript } from "../types/transcript";
 
 const STORE_KEY = "history";
-const MAX_TRANSCRIPTS = 100;
 
 let store: LazyStore | null = null;
 
@@ -54,6 +54,23 @@ async function persistAll(transcripts: Transcript[]): Promise<void> {
   setLocalHistory(transcripts);
 }
 
+function sortNewestFirst(transcripts: Transcript[]): Transcript[] {
+  return transcripts.sort(
+    (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+  );
+}
+
+/** How many of `count` transcripts are over the limit. */
+export function countOverLimit(count: number, limit: HistoryLimit): number {
+  return limit === "all" ? 0 : Math.max(0, count - limit);
+}
+
+/** The newest transcripts that fit the limit. */
+function applyLimit(transcripts: Transcript[], limit: HistoryLimit): Transcript[] {
+  const over = countOverLimit(transcripts.length, limit);
+  return over === 0 ? transcripts : sortNewestFirst(transcripts).slice(0, -over);
+}
+
 export async function saveTranscript(transcript: Transcript): Promise<void> {
   const all = await loadAll();
 
@@ -65,18 +82,16 @@ export async function saveTranscript(transcript: Transcript): Promise<void> {
     all.unshift(transcript);
   }
 
-  // Enforce max limit: remove oldest
-  if (all.length > MAX_TRANSCRIPTS) {
-    all.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
-    all.length = MAX_TRANSCRIPTS;
-  }
+  await persistAll(applyLimit(all, useSettingsStore.getState().historyLimit));
+}
 
-  await persistAll(all);
+/** Permanently remove the oldest transcripts over the limit. Ask the user first. */
+export async function trimHistory(limit: HistoryLimit): Promise<void> {
+  await persistAll(applyLimit(await loadAll(), limit));
 }
 
 export async function getTranscripts(): Promise<Transcript[]> {
-  const all = await loadAll();
-  return all.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+  return sortNewestFirst(await loadAll());
 }
 
 export async function getTranscriptById(id: string): Promise<Transcript | null> {

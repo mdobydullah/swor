@@ -14,7 +14,7 @@ import {
   formatTime,
   formatWordCount,
 } from "../lib/formatters";
-import { AUTO, getLanguage } from "../lib/languages";
+import { getSpokenLanguage } from "../lib/historyMarkdown";
 import { getToneLabel } from "../lib/tones";
 import {
   clearAllTranscripts,
@@ -25,10 +25,8 @@ import {
 import { useSettingsStore } from "../stores/settingsStore";
 import type { Transcript } from "../types/transcript";
 
-/** The language, unless it was left to the engine. */
-function getSpokenLanguage({ language, languageName }: Transcript): string[] {
-  return language === AUTO ? [] : [getLanguage({ code: language, name: languageName }).label];
-}
+/** How many are on screen at first and with every "Show older". */
+const PAGE_SIZE = 100;
 
 /** Transcripts arrive newest first, so each day is one run of neighbours. */
 function groupByDay(transcripts: Transcript[]): { day: string; items: Transcript[] }[] {
@@ -45,17 +43,22 @@ function groupByDay(transcripts: Transcript[]): { day: string; items: Transcript
 export function HistoryPage() {
   const navigate = useNavigate();
   const tones = useSettingsStore((s) => s.tones);
+  const historyLimit = useSettingsStore((s) => s.historyLimit);
 
   const [transcripts, setTranscripts] = useState<Transcript[]>([]);
   // Only the first load shows placeholders; later refreshes swap the list in place
   const [loading, setLoading] = useState(true);
+  const [total, setTotal] = useState(0);
+  const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
   const [query, setQuery] = useState("");
   const [deleteTarget, setDeleteTarget] = useState<Transcript | null>(null);
   const [confirmClearAll, setConfirmClearAll] = useState(false);
 
   const loadTranscripts = useCallback(async () => {
-    const results = query.trim() ? await searchTranscripts(query.trim()) : await getTranscripts();
+    const search = query.trim();
+    const results = search ? await searchTranscripts(search) : await getTranscripts();
     setTranscripts(results);
+    if (!search) setTotal(results.length);
     setLoading(false);
   }, [query]);
 
@@ -87,13 +90,18 @@ export function HistoryPage() {
     await loadTranscripts();
   }
 
+  const isFull = historyLimit !== "all" && total >= historyLimit;
   const isEmpty = !loading && transcripts.length === 0;
 
   return (
     <div className="flex h-full flex-col gap-3 px-6 pt-2">
       <PageHeader
         title="History"
-        meta="Your past transcripts"
+        meta={
+          isFull
+            ? `Your last ${historyLimit.toLocaleString()} transcripts. Older ones are removed.`
+            : "Your past transcripts"
+        }
         actions={
           transcripts.length > 0 && (
             <Button variant="danger-ghost" onClick={() => setConfirmClearAll(true)}>
@@ -107,7 +115,10 @@ export function HistoryPage() {
       {!(isEmpty && !query) && (
         <TextInput
           value={query}
-          onChange={(e) => setQuery(e.target.value)}
+          onChange={(e) => {
+            setQuery(e.target.value);
+            setVisibleCount(PAGE_SIZE);
+          }}
           aria-label="Search transcripts"
           placeholder="Search transcripts"
           icon={<Search size={14} />}
@@ -160,7 +171,7 @@ export function HistoryPage() {
 
       {transcripts.length > 0 && (
         <div className="-mx-6 min-h-0 flex-1 overflow-y-auto px-6 pb-6">
-          {groupByDay(transcripts).map(({ day, items }) => (
+          {groupByDay(transcripts.slice(0, visibleCount)).map(({ day, items }) => (
             <section key={day}>
               <h2 className="sticky top-0 z-10 bg-canvas pt-3 pb-1.5 text-label font-semibold text-ink-2">
                 {day}
@@ -213,6 +224,15 @@ export function HistoryPage() {
               </ul>
             </section>
           ))}
+          {transcripts.length > visibleCount && (
+            <Button
+              variant="ghost"
+              className="mx-auto mt-3 flex"
+              onClick={() => setVisibleCount((n) => n + PAGE_SIZE)}
+            >
+              Show older
+            </Button>
+          )}
         </div>
       )}
 

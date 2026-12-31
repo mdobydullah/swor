@@ -4,6 +4,7 @@ import { Button } from "../../components/ui/Button";
 import { Callout } from "../../components/ui/Callout";
 import { SettingsGroup, SettingsRow } from "../../components/ui/SettingsGroup";
 import {
+  exportHistory,
   exportNotes,
   exportSettings,
   importNotes,
@@ -11,6 +12,7 @@ import {
 } from "../../services/exportImportService";
 import { useNotesStore } from "../../stores/notesStore";
 import { useSettingsStore } from "../../stores/settingsStore";
+import { HistoryGroup } from "./HistoryGroup";
 
 interface Status {
   tone: "info" | "warning" | "danger";
@@ -72,6 +74,15 @@ export function DataSection() {
     );
   }
 
+  async function handleExportHistory(format: "json" | "markdown") {
+    try {
+      if (await exportHistory(format)) showDone("History exported");
+    } catch (err) {
+      const reason = err instanceof Error ? err.message : String(err);
+      showFailure(`Couldn't save the file: ${reason}`);
+    }
+  }
+
   return (
     <>
       <SettingsGroup title="Settings">
@@ -99,6 +110,8 @@ export function DataSection() {
           </Button>
         </SettingsRow>
       </SettingsGroup>
+
+      <HistoryGroup onExport={handleExportHistory} />
 
       <output className="block">
         {status ? (

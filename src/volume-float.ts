@@ -31,6 +31,7 @@ const strip = byId("strip");
 const timerEl = byId("timer");
 const keysEl = byId("keys");
 const hintText = byId("hint-text");
+const stopButton = byId("stop-btn");
 const noticeEl = byId("notice");
 const noticeText = byId("notice-text");
 
@@ -175,6 +176,10 @@ function textOn(surface: Rgb): Rgb {
 function applyConfig(config: FloatConfig) {
   alwaysShow = config.alwaysShow;
 
+  const stopLabel = config.pastes ? "Stop and paste" : "Stop and copy";
+  stopButton.title = stopLabel;
+  stopButton.setAttribute("aria-label", stopLabel);
+
   const transparent = config.bg === "transparent";
   const opacity = transparent ? 0 : Math.max(0, Math.min(100, config.opacity));
   const surface = parseHex(config.bg) ?? DEFAULT_SURFACE;
@@ -242,7 +247,7 @@ const request = (name: FloatRequest) => void emit(name, {});
 byId("start-btn").addEventListener("click", () => request("start-recording"));
 byId("pause-btn").addEventListener("click", () => request("pause-recording"));
 byId("resume-btn").addEventListener("click", () => request("resume-recording"));
-byId("stop-btn").addEventListener("click", () => request("stop-recording"));
+stopButton.addEventListener("click", () => request("stop-recording"));
 byId("cancel-btn").addEventListener("click", () => request("cancel-recording"));
 // Covers the dismiss button too, which is there for keyboards and screen readers
 noticeEl.addEventListener("click", () => void dismissNotice());

@@ -31,7 +31,9 @@ export function useAccessibilityPrompt() {
    * and the float says why it wasn't pasted.
    */
   const allowRecording = useCallback(async (): Promise<boolean> => {
-    if (!isMac || useSettingsStore.getState().accessibilityExplained) return true;
+    const { accessibilityExplained, afterDictation } = useSettingsStore.getState();
+    // Copying needs no permission
+    if (!isMac || accessibilityExplained || afterDictation === "copy") return true;
     const { granted, pane } = await getAccessibilityStatus();
     if (granted) {
       setPrompt((p) => p && { ...p, phase: "granted" });
