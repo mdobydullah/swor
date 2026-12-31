@@ -3,33 +3,14 @@ mod commands;
 use tauri::{
     menu::{Menu, MenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
-    Manager,
 };
 
-/// Check if `runInBackground` is enabled in the persisted settings store.
-fn should_start_hidden(app: &tauri::App) -> bool {
-    let Ok(data_dir) = app.path().app_data_dir() else {
-        return false;
-    };
-    let path = data_dir.join("settings.json");
-    let Ok(raw) = std::fs::read_to_string(&path) else {
-        return false;
-    };
-    // The store file is { "settings": "<stringified JSON>" }
-    let Ok(outer) = serde_json::from_str::<serde_json::Value>(&raw) else {
-        return false;
-    };
-    let Some(inner_str) = outer.get("settings").and_then(|v| v.as_str()) else {
-        return false;
-    };
-    let Ok(inner) = serde_json::from_str::<serde_json::Value>(inner_str) else {
-        return false;
-    };
-    inner
-        .get("state")
-        .and_then(|s| s.get("runInBackground"))
-        .and_then(|v| v.as_bool())
-        .unwrap_or(false)
+/// Passed by the login item, so that a launch at login can be told from one by the user.
+const AUTOSTART_ARG: &str = "--autostart";
+
+/// A launch at login starts in the menu bar. Any other shows the window.
+fn starts_hidden(mut args: impl Iterator<Item = String>) -> bool {
+    args.any(|arg| arg == AUTOSTART_ARG)
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -37,7 +18,7 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_autostart::init(
             tauri_plugin_autostart::MacosLauncher::LaunchAgent,
-            Some(vec!["--autostart".into()]),
+            Some(vec![AUTOSTART_ARG]),
         ))
         .plugin(tauri_plugin_http::init())
         .plugin(commands::storage::save_on_exit())
@@ -54,6 +35,8 @@ pub fn run() {
 
             let _tray = TrayIconBuilder::new()
                 .menu(&menu)
+                // A left click opens the window, a right click the menu
+                .show_menu_on_left_click(false)
                 .icon_as_template(true)
                 .icon(tauri::include_image!("icons/tray-icon.png"))
                 .tooltip("Swor")
@@ -86,9 +69,7 @@ pub fn run() {
             #[cfg(target_os = "macos")]
             commands::window::keep_float_from_activating(app.handle());
 
-            // If auto-launched with "Run in background" enabled, start hidden in tray
-            let is_autostarted = std::env::args().any(|a| a == "--autostart");
-            if is_autostarted && should_start_hidden(app) {
+            if starts_hidden(std::env::args()) {
                 commands::window::hide_dock_icon(app.handle().clone());
             }
 
@@ -107,6 +88,7 @@ pub fn run() {
             commands::permissions::open_privacy_settings,
             commands::http::http_get,
             commands::http::http_post,
+            commands::login_item::check_login_item,
             commands::storage::save_store,
             commands::paste::hide_and_paste,
             commands::window::save_focus,
@@ -124,9 +106,28 @@ pub fn run() {
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
-        .run(|app, event| {
-            if let tauri::RunEvent::Reopen { .. } = event {
-                commands::window::show_dock_icon(app.clone());
-            }
+        .run(|app, event| match event {
+            tauri::RunEvent::Reopen { .. } => commands::window::show_dock_icon(app.clone()),
+            // The page turns closing into hiding (useCloseToMenuBar.ts). If it hasn't loaded, the
+            // window really closes. The float would keep Swor alive with nothing to reopen: quit.
+            tauri::RunEvent::WindowEvent {
+                label,
+                event: tauri::WindowEvent::Destroyed,
+                ..
+            } if label == "main" => app.exit(0),
+            _ => {}
         });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::starts_hidden;
+
+    #[test]
+    fn only_a_launch_at_login_starts_hidden() {
+        let launch = |args: &[&str]| starts_hidden(args.iter().map(ToString::to_string));
+        assert!(launch(&["/Applications/Swor.app/Contents/MacOS/swor", "--autostart"]));
+        assert!(!launch(&["/Applications/Swor.app/Contents/MacOS/swor"]));
+        assert!(!launch(&[]));
+    }
 }

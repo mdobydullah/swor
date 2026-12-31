@@ -10,6 +10,8 @@ import { sanitizeTones } from "./tones";
 /** Settings that only make sense on this computer, so they never leave it. */
 const NOT_EXPORTED = [
   "accessibilityExplained",
+  "closeExplained",
+  "loginItemSynced",
   "microphone",
 ] as const satisfies readonly (keyof Settings)[];
 
@@ -139,8 +141,7 @@ const FIELDS: { [K in keyof ExportedSettings]: Field<K> } = {
     label: "Keep history",
     schema: z.union([z.literal(100), z.literal(1000), z.literal("all")]),
   },
-  launchAtLogin: { label: "Launch at login", schema: z.boolean() },
-  runInBackground: { label: "Run in background", schema: z.boolean() },
+  launchAtLogin: { label: "Open at login", schema: z.boolean() },
 };
 
 export interface ParsedSettings {

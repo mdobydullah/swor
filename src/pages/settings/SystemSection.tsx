@@ -1,30 +1,30 @@
-import { SettingsGroup, SwitchRow } from "../../components/ui/SettingsGroup";
-import { useSettingsStore } from "../../stores/settingsStore";
+import { Callout } from "../../components/ui/Callout";
+import { SettingsGroup, SettingsRow } from "../../components/ui/SettingsGroup";
+import { Switch } from "../../components/ui/Switch";
+import { useLoginItem } from "../../hooks/useLoginItem";
 import { MicrophoneGroup } from "./MicrophoneGroup";
 
 export function SystemSection() {
-  const launchAtLogin = useSettingsStore((s) => s.launchAtLogin);
-  const setLaunchAtLogin = useSettingsStore((s) => s.setLaunchAtLogin);
-  const runInBackground = useSettingsStore((s) => s.runInBackground);
-  const setRunInBackground = useSettingsStore((s) => s.setRunInBackground);
+  const loginItem = useLoginItem();
 
   return (
     <>
       <MicrophoneGroup />
       <SettingsGroup>
-        <SwitchRow
-          label="Launch at login"
-          help="Start Swor automatically when you log in"
-          checked={launchAtLogin}
-          onChange={setLaunchAtLogin}
-        />
-        <SwitchRow
-          label="Run in background"
-          help="Closing the window keeps Swor running in the menu bar instead of quitting. Minimizing always does. Click the menu bar icon to reopen it."
-          checked={runInBackground}
-          onChange={setRunInBackground}
-        />
+        <SettingsRow
+          label="Open at login"
+          help="Swor starts with your Mac and waits in the menu bar."
+          below={loginItem.problem && <Callout tone="warning">{loginItem.problem}</Callout>}
+        >
+          <Switch label="Open at login" checked={loginItem.isOn} onChange={loginItem.setOn} />
+        </SettingsRow>
       </SettingsGroup>
+      {loginItem.debugBuild && (
+        <p className="text-label text-ink-3">
+          Development build: it is never added to your login items. Switching this off removes the
+          installed Swor from them.
+        </p>
+      )}
     </>
   );
 }

@@ -7,6 +7,7 @@ import { isSameShortcut } from "../lib/shortcut";
 import { useSettingsStore } from "../stores/settingsStore";
 import type { Note, NoteFolder } from "../types/note";
 import type { Transcript } from "../types/transcript";
+import { describeLoginItemError, setLoginItem } from "./loginItemService";
 import { getAllNotes, getFolders, saveFolders, saveNote } from "./notesStorageService";
 import { countOverLimit, getTranscriptCount, getTranscripts } from "./storageService";
 
@@ -164,6 +165,17 @@ function describeSkipped(dropped: string[], shortened: string[]): string[] {
   return sentences;
 }
 
+/** Unlike the other settings, this one changes something in macOS. Resolves to what went wrong. */
+async function importLaunchAtLogin(on: boolean | undefined): Promise<string | null> {
+  if (on === undefined || on === useSettingsStore.getState().launchAtLogin) return null;
+  try {
+    await setLoginItem(on);
+    return null;
+  } catch (err) {
+    return describeLoginItemError(err);
+  }
+}
+
 /** `skipped` says what in the file couldn't be used, written for the user. */
 export async function importSettings(): Promise<{
   success: boolean;
@@ -186,7 +198,7 @@ export async function importSettings(): Promise<{
   const { settings, dropped, shortened } = parseSettings(
     migrateSettings(file.data.settings, current)
   );
-  const { historyLimit, ...others } = settings;
+  const { historyLimit, launchAtLogin, ...others } = settings;
   const count = await getTranscriptCount();
   // A lower limit would remove transcripts at the next save and nobody was asked
   const removesHistory = historyLimit !== undefined && countOverLimit(count, historyLimit) > 0;
@@ -204,6 +216,7 @@ export async function importSettings(): Promise<{
     ...(hasShortcutConflict && { cancelShortcut: "" }),
     languages: settings.languages ?? getLanguagesWithDefault(settings.defaultLanguage),
   });
+  const loginProblem = await importLaunchAtLogin(launchAtLogin);
 
   const skipped = [
     ...describeSkipped(dropped, shortened),
@@ -215,6 +228,7 @@ export async function importSettings(): Promise<{
     ...(hasShortcutConflict
       ? ["The cancel shortcut was removed, because it is the same as the dictation shortcut."]
       : []),
+    ...(loginProblem === null ? [] : [loginProblem]),
   ];
   return { success: true, skipped: skipped.length > 0 ? skipped.join(" ") : undefined };
 }

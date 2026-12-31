@@ -95,6 +95,8 @@ export interface Settings {
    * `hasSeenAccessibilityModal`, which older versions set without showing anything.
    */
   accessibilityExplained: boolean;
+  /** Whether the user was told that Swor keeps running when the window is closed. */
+  closeExplained: boolean;
   autoSaveHistory: boolean;
   /** Use `trimHistory` before lowering it. */
   historyLimit: HistoryLimit;
@@ -102,8 +104,10 @@ export interface Settings {
   floatWidgetBg: string;
   floatWidgetOpacity: number;
   floatWidgetTextColor: string;
+  /** The user's choice. Whether macOS follows it is up to `loginItemService`, which also sets it. */
   launchAtLogin: boolean;
-  runInBackground: boolean;
+  /** Whether the choice was passed on to macOS. From then on, macOS's own switch wins. */
+  loginItemSynced: boolean;
   keepInClipboard: boolean;
 }
 
@@ -138,14 +142,13 @@ interface SettingsStore extends Settings {
   setTextEnding: (ending: TextEnding) => void;
   setRecordingSounds: (enabled: boolean) => void;
   setAccessibilityExplained: (explained: boolean) => void;
+  setCloseExplained: (explained: boolean) => void;
   setAutoSaveHistory: (enabled: boolean) => void;
   setHistoryLimit: (limit: HistoryLimit) => void;
   setAlwaysShowFloatWidget: (enabled: boolean) => void;
   setFloatWidgetBg: (bg: string) => void;
   setFloatWidgetOpacity: (v: number) => void;
   setFloatWidgetTextColor: (v: string) => void;
-  setLaunchAtLogin: (enabled: boolean) => void;
-  setRunInBackground: (enabled: boolean) => void;
   setKeepInClipboard: (enabled: boolean) => void;
 }
 
@@ -160,6 +163,7 @@ function mergeSaved(persisted: unknown, current: SettingsStore): SettingsStore {
     transcriptionProvider: LEGACY_TRANSCRIPTION_PROVIDER,
     languages: LEGACY_LANGUAGES,
     defaultToneMode: LEGACY_TONE_ID,
+    launchAtLogin: false,
   };
   const { transcriptionProvider, ...saved } = migrateSettings(persisted, base);
   const known = Object.entries(saved).filter(
@@ -212,14 +216,15 @@ export const useSettingsStore = create<SettingsStore>()(
       textEnding: "none",
       recordingSounds: false,
       accessibilityExplained: false,
+      closeExplained: false,
       autoSaveHistory: true,
       historyLimit: 100,
       alwaysShowFloatWidget: false,
       floatWidgetBg: "",
       floatWidgetOpacity: 92,
       floatWidgetTextColor: "",
-      launchAtLogin: false,
-      runInBackground: false,
+      launchAtLogin: true,
+      loginItemSynced: false,
       keepInClipboard: true,
 
       setDefaultLanguage: (lang) => set({ defaultLanguage: lang }),
@@ -254,14 +259,13 @@ export const useSettingsStore = create<SettingsStore>()(
       setTextEnding: (ending) => set({ textEnding: ending }),
       setRecordingSounds: (enabled) => set({ recordingSounds: enabled }),
       setAccessibilityExplained: (explained) => set({ accessibilityExplained: explained }),
+      setCloseExplained: (explained) => set({ closeExplained: explained }),
       setAutoSaveHistory: (enabled) => set({ autoSaveHistory: enabled }),
       setHistoryLimit: (limit) => set({ historyLimit: limit }),
       setAlwaysShowFloatWidget: (enabled) => set({ alwaysShowFloatWidget: enabled }),
       setFloatWidgetBg: (bg) => set({ floatWidgetBg: bg }),
       setFloatWidgetOpacity: (v) => set({ floatWidgetOpacity: v }),
       setFloatWidgetTextColor: (v) => set({ floatWidgetTextColor: v }),
-      setLaunchAtLogin: (enabled) => set({ launchAtLogin: enabled }),
-      setRunInBackground: (enabled) => set({ runInBackground: enabled }),
       setKeepInClipboard: (enabled) => set({ keepInClipboard: enabled }),
     }),
     {
