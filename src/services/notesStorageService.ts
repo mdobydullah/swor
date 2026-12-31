@@ -1,4 +1,5 @@
-import { LazyStore } from "@tauri-apps/plugin-store";
+import type { LazyStore } from "@tauri-apps/plugin-store";
+import { openStore } from "../lib/tauriStorage";
 import type { Note, NoteFolder } from "../types/note";
 
 const FOLDERS_KEY = "folders";
@@ -7,7 +8,7 @@ const NOTES_KEY = "notes";
 let store: LazyStore | null = null;
 
 function getStore(): LazyStore {
-  store ??= new LazyStore("notes.json");
+  store ??= openStore("notes.json");
   return store;
 }
 

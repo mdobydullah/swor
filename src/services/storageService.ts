@@ -1,4 +1,5 @@
-import { LazyStore } from "@tauri-apps/plugin-store";
+import type { LazyStore } from "@tauri-apps/plugin-store";
+import { openStore } from "../lib/tauriStorage";
 import { type HistoryLimit, useSettingsStore } from "../stores/settingsStore";
 import type { Transcript } from "../types/transcript";
 
@@ -7,7 +8,7 @@ const STORE_KEY = "history";
 let store: LazyStore | null = null;
 
 function getStore(): LazyStore {
-  store ??= new LazyStore("history.json");
+  store ??= openStore("history.json");
   return store;
 }
 

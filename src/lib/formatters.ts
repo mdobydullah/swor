@@ -3,7 +3,7 @@ export function formatMegabytes(bytes: number): string {
 }
 
 /** Chinese, Japanese, Thai and others don't put spaces between words. */
-const UNSPACED_SCRIPT =
+export const UNSPACED_SCRIPT =
   /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}\p{Script=Tibetan}]/u;
 
 export function countWords(text: string): number {

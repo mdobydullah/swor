@@ -17,7 +17,17 @@ export interface TranscriptSession {
   cleanText: string;
   /** Why audio is missing from `rawText`: the first failure. Never saved to History. */
   transcriptionFailure?: string;
+  /** Missing until the transcript was opened. Never saved to History. */
+  cleanup?: SessionCleanup;
 }
+
+/**
+ * How the first cleanup of a session went. It runs once, when the transcript opens after recording.
+ * "skipped" means it couldn't run then.
+ */
+export type SessionCleanup =
+  | { status: "running" | "done" | "skipped" }
+  | { status: "failed"; reason: string };
 
 interface TranscriptStore {
   sessions: TranscriptSession[];
@@ -27,6 +37,7 @@ interface TranscriptStore {
   setTranscriptionFailure: (id: string, reason: string) => void;
   finalizeSession: (durationSeconds: number) => void;
   setCleanText: (id: string, cleanText: string) => void;
+  setCleanup: (id: string, cleanup: SessionCleanup) => void;
   setTone: (id: string, tone: Tone) => void;
   getSession: (id: string) => TranscriptSession | undefined;
   cancelSession: (id: string) => void;
@@ -88,6 +99,12 @@ export const useTranscriptStore = create<TranscriptStore>()((set, get) => ({
   setCleanText: (id, cleanText) => {
     set((state) => ({
       sessions: state.sessions.map((s) => (s.id === id ? { ...s, cleanText } : s)),
+    }));
+  },
+
+  setCleanup: (id, cleanup) => {
+    set((state) => ({
+      sessions: state.sessions.map((s) => (s.id === id ? { ...s, cleanup } : s)),
     }));
   },
 

@@ -5,6 +5,7 @@ import { Button } from "../components/ui/Button";
 import { Callout } from "../components/ui/Callout";
 import { EmptyState } from "../components/ui/EmptyState";
 import { PageHeader } from "../components/ui/PageHeader";
+import type { Dictionary } from "../lib/dictionary";
 import {
   countWords,
   formatDateTime,
@@ -21,7 +22,8 @@ import { useRecordingStore } from "../stores/recordingStore";
 import { useSettingsModalStore } from "../stores/settingsModalStore";
 import { useSettingsStore } from "../stores/settingsStore";
 import { useTranscriptStore } from "../stores/transcriptStore";
-import type { TranscriptSession } from "../stores/transcriptStore";
+import type { SessionCleanup, TranscriptSession } from "../stores/transcriptStore";
+import type { AIAction } from "../types/aiAction";
 import type { Tone } from "../types/tone";
 import type { Transcript } from "../types/transcript";
 
@@ -29,14 +31,26 @@ async function runActionsInSequence(
   text: string,
   tone: Tone,
   language: SavedLanguage,
-  actions: { prompt: string }[],
-  config: ProviderConnection
+  actions: AIAction[],
+  config: ProviderConnection,
+  dictionary: Dictionary
 ): Promise<string> {
   let result = text;
   for (const action of actions) {
-    result = await cleanText(result, tone, language, config, action.prompt);
+    result = await cleanText(result, tone, language, config, dictionary, action);
   }
   return result;
+}
+
+interface SessionUpdate {
+  cleanText?: string;
+  tone?: Tone;
+  cleanup?: SessionCleanup;
+}
+
+function describeFailure(err: unknown): SessionCleanup {
+  const reason = err instanceof Error ? err.message : "Cleanup failed. Check your API key.";
+  return { status: "failed", reason };
 }
 
 export function TranscriptPage() {
@@ -44,10 +58,10 @@ export function TranscriptPage() {
   const navigate = useNavigate();
   const openSettings = useSettingsModalStore((s) => s.setOpen);
 
-  const getSession = useTranscriptStore((s) => s.getSession);
   const setCleanText = useTranscriptStore((s) => s.setCleanText);
+  const setCleanup = useTranscriptStore((s) => s.setCleanup);
   const setSessionTone = useTranscriptStore((s) => s.setTone);
-  const storeSession = id ? getSession(id) : undefined;
+  const storeSession = useTranscriptStore((s) => (id ? s.getSession(id) : undefined));
 
   const aiActions = useSettingsStore((s) => s.aiActions);
   const tones = useSettingsStore((s) => s.tones);
@@ -57,18 +71,19 @@ export function TranscriptPage() {
     .filter((a): a is NonNullable<typeof a> => !!a && a.enabled);
   const cleanupEnabled = actionsToRun.length > 0;
   const intelligence = resolveIntelligence(useSettingsStore());
+  const dictionary: Dictionary = {
+    terms: useSettingsStore((s) => s.dictionaryTerms),
+    replacements: useSettingsStore((s) => s.dictionaryReplacements),
+  };
 
   const [historySession, setHistorySession] = useState<TranscriptSession | null>(null);
   const [loadingHistory, setLoadingHistory] = useState(false);
-  const [isCleaningUp, setIsCleaningUp] = useState(false);
-  const [cleanupError, setCleanupError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
   const [saved, setSaved] = useState(false);
   const [isReprocessing, setIsReprocessing] = useState(false);
   // A tone was asked for while Intelligence is not set up
   const [reprocessRefused, setReprocessRefused] = useState(false);
 
-  const cleanupCalledRef = useRef(false);
   const lookedUpIdRef = useRef<string | null>(null);
 
   // Load from history storage if not in in-memory store
@@ -98,60 +113,53 @@ export function TranscriptPage() {
 
   // A transcript opened from History lives here, not in the store, so update both
   const updateSession = useCallback(
-    (sessionId: string, { cleanText, tone }: { cleanText?: string; tone?: Tone }) => {
+    (sessionId: string, { cleanText, tone, cleanup }: SessionUpdate) => {
       if (cleanText !== undefined) setCleanText(sessionId, cleanText);
       if (tone) setSessionTone(sessionId, tone);
+      if (cleanup) setCleanup(sessionId, cleanup);
       const updates: Partial<TranscriptSession> = {
         ...(cleanText !== undefined && { cleanText }),
         ...(tone && { toneMode: tone.id, toneName: tone.name }),
+        ...(cleanup && { cleanup }),
       };
       setHistorySession((prev) => (prev?.id === sessionId ? { ...prev, ...updates } : prev));
     },
-    [setCleanText, setSessionTone]
+    [setCleanText, setCleanup, setSessionTone]
   );
 
   const session = storeSession ?? historySession ?? undefined;
 
+  /** Clean up the original text in the transcript's own tone. */
+  async function runCleanup({ id, rawText, ...details }: TranscriptSession) {
+    if (!intelligence.ready) return;
+    updateSession(id, { cleanup: { status: "running" } });
+    const tone = getTranscriptTone(details.toneMode, tones);
+    try {
+      const cleaned = await runActionsInSequence(
+        rawText,
+        tone,
+        { code: details.language, name: details.languageName },
+        actionsToRun,
+        intelligence.config,
+        dictionary
+      );
+      // With the tone too: it is another one if the transcript's own was deleted
+      updateSession(id, { cleanText: cleaned, tone, cleanup: { status: "done" } });
+    } catch (err) {
+      updateSession(id, { cleanup: describeFailure(err) });
+    }
+  }
+
+  // Once per recording, when its transcript opens. Coming back to it or opening one from History
+  // never sends anything: there is a button for that.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: later changes to the settings don't start a cleanup
   useEffect(() => {
-    if (!session?.rawText || session.cleanText) return;
-    if (!cleanupEnabled) return;
-    if (!intelligence.ready || cleanupCalledRef.current) return;
-
-    cleanupCalledRef.current = true;
-    setIsCleaningUp(true);
-    setCleanupError(null);
-
-    const tone = getTranscriptTone(session.toneMode, tones);
-    runActionsInSequence(
-      session.rawText,
-      tone,
-      { code: session.language, name: session.languageName },
-      actionsToRun,
-      intelligence.config
-    )
-      .then((cleaned) => {
-        // With the tone too: it is another one if the transcript's own was deleted
-        updateSession(session.id, { cleanText: cleaned, tone });
-      })
-      .catch((err: unknown) => {
-        setCleanupError(err instanceof Error ? err.message : "Cleanup failed. Check your API key.");
-      })
-      .finally(() => {
-        setIsCleaningUp(false);
-      });
-  }, [
-    session?.id,
-    session?.rawText,
-    session?.cleanText,
-    session?.toneMode,
-    session?.language,
-    session?.languageName,
-    cleanupEnabled,
-    intelligence,
-    actionsToRun,
-    tones,
-    updateSession,
-  ]);
+    // From the store, as this can run twice before the next render
+    const opened = id ? useTranscriptStore.getState().getSession(id) : undefined;
+    if (!opened?.rawText || opened.cleanup) return;
+    if (cleanupEnabled && intelligence.ready) void runCleanup(opened);
+    else setCleanup(opened.id, { status: "skipped" });
+  }, [id]);
 
   async function handleReprocess(newTone: Tone) {
     if (!session || !cleanupEnabled || isReprocessing) return;
@@ -162,7 +170,6 @@ export function TranscriptPage() {
 
     updateSession(session.id, { tone: newTone });
     setIsReprocessing(true);
-    setCleanupError(null);
 
     try {
       const cleaned = await runActionsInSequence(
@@ -170,13 +177,12 @@ export function TranscriptPage() {
         newTone,
         { code: session.language, name: session.languageName },
         actionsToRun,
-        intelligence.config
+        intelligence.config,
+        dictionary
       );
-      updateSession(session.id, { cleanText: cleaned });
+      updateSession(session.id, { cleanText: cleaned, cleanup: { status: "done" } });
     } catch (err: unknown) {
-      setCleanupError(
-        err instanceof Error ? err.message : "Re-processing failed. Check your API key."
-      );
+      updateSession(session.id, { cleanup: describeFailure(err) });
     } finally {
       setIsReprocessing(false);
     }
@@ -193,7 +199,7 @@ export function TranscriptPage() {
   async function handleSave() {
     if (!session) return;
     const text = session.cleanText || session.rawText || "";
-    const { transcriptionFailure: _, ...savedFields } = session;
+    const { transcriptionFailure: _, cleanup: __, ...savedFields } = session;
     const transcript: Transcript = {
       ...savedFields,
       wordCount: countWords(text),
@@ -248,8 +254,10 @@ export function TranscriptPage() {
     );
   }
 
-  const isBusy = isCleaningUp || isReprocessing;
+  const isBusy = session.cleanup?.status === "running" || isReprocessing;
+  const cleanupError = session.cleanup?.status === "failed" ? session.cleanup.reason : null;
   const canReprocess = cleanupEnabled && session.rawText !== "";
+  const canCleanUp = canReprocess && !isBusy && intelligence.ready && session.cleanText === "";
   const outputText = session.cleanText || session.rawText;
   // Without a cleaned version the original is the output, so don't print it twice
   const showsOriginal = session.rawText !== "" && (isBusy || outputText !== session.rawText);
@@ -319,7 +327,30 @@ export function TranscriptPage() {
               </Callout>
             )}
             {cleanupEnabled && cleanupError && !isBusy && (
-              <Callout tone="danger">{cleanupError}</Callout>
+              <Callout
+                tone="danger"
+                action={
+                  intelligence.ready && (
+                    <Button size="sm" onClick={() => void runCleanup(session)}>
+                      Try again
+                    </Button>
+                  )
+                }
+              >
+                {cleanupError}
+              </Callout>
+            )}
+            {canCleanUp && !cleanupError && (
+              <Callout
+                tone="info"
+                action={
+                  <Button size="sm" onClick={() => void runCleanup(session)}>
+                    Clean up
+                  </Button>
+                }
+              >
+                This is the original text, not cleaned up.
+              </Callout>
             )}
 
             {isBusy ? (

@@ -40,6 +40,7 @@ pub fn run() {
             Some(vec!["--autostart".into()]),
         ))
         .plugin(tauri_plugin_http::init())
+        .plugin(commands::storage::save_on_exit())
         .plugin(tauri_plugin_store::Builder::default().build())
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_shell::init())
@@ -103,6 +104,7 @@ pub fn run() {
             commands::permissions::request_accessibility_access,
             commands::http::http_get,
             commands::http::http_post,
+            commands::storage::save_store,
             commands::paste::hide_and_paste,
             commands::window::save_focus,
             commands::window::show_float_window,
