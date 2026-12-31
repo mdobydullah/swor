@@ -22,7 +22,7 @@ export function QuickRecordNotice({ notice, onDismiss }: Readonly<QuickRecordNot
         <motion.div
           {...overlayMotion}
           role={isError ? "alert" : "status"}
-          className="fixed right-4 bottom-[72px] z-[150] flex w-[340px] max-w-[calc(100vw-2rem)] md:max-lg:w-[232px] items-start gap-2.5 rounded-card border border-line bg-raised p-3 shadow-overlay md:bottom-4 dark:border-line-strong"
+          className="fixed right-4 bottom-[72px] z-[150] flex w-[340px] max-w-[calc(100vw-2rem)] md:max-lg:w-[232px] items-start gap-2.5 rounded-card border border-line bg-raised p-3 shadow-overlay md:bottom-4 md:[body:has([data-record-dock])_&]:bottom-[84px] dark:border-line-strong"
         >
           {isError ? (
             <CircleAlert size={15} className="mt-0.5 shrink-0 text-danger-ink" aria-hidden="true" />

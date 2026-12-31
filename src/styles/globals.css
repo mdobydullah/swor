@@ -9,7 +9,7 @@
 :root {
   color-scheme: light;
 
-  --canvas: #ffffff;
+  --canvas: #fafafc;
   --panel: #f5f5f8;
   --raised: #ffffff;
   --field: #ffffff;
@@ -40,6 +40,8 @@
   --warning-subtle: #fdf5e4;
   --warning-line: #eed9ac;
   --success-ink: #1d7544;
+  /* The amber of the logo's text cursor, darker here to stand out on a light page */
+  --caret: #c27a00;
 
   --track: #c4c4cf;
   --scrim: rgb(20 20 32 / 0.32);
@@ -80,6 +82,7 @@
   --warning-subtle: #2e2619;
   --warning-line: #57451f;
   --success-ink: #6fd19b;
+  --caret: #ffb627;
 
   --track: #4a4a58;
   --scrim: rgb(0 0 0 / 0.55);
@@ -148,10 +151,10 @@
   --text-body--line-height: 19px;
   --text-reading: 16px;
   --text-reading--line-height: 27px;
+  --text-live: 19px;
+  --text-live--line-height: 32px;
   --text-title: 17px;
   --text-title--line-height: 24px;
-  --text-timer: 22px;
-  --text-timer--line-height: 28px;
 
   --radius-control: 7px;
   --radius-card: 10px;
@@ -166,10 +169,24 @@
   --default-transition-timing-function: cubic-bezier(0.2, 0.8, 0.2, 1);
 
   --animate-enter: enter 160ms cubic-bezier(0.2, 0.8, 0.2, 1);
+  --animate-dissolve: dissolve 180ms ease-in forwards;
+  --animate-caret: caret 1.2s step-end infinite;
   --animate-skeleton: skeleton 1.4s ease-in-out infinite;
 
   @keyframes enter {
     from {
+      opacity: 0;
+    }
+  }
+
+  @keyframes dissolve {
+    to {
+      opacity: 0;
+    }
+  }
+
+  @keyframes caret {
+    60% {
       opacity: 0;
     }
   }
@@ -188,6 +205,19 @@
   line-height: var(--text-reading--line-height);
   overflow-wrap: anywhere;
   white-space: pre-wrap;
+}
+
+/* A text cursor after the last word. A border on an empty inline box: as tall as the text,
+   never alone on a new line and on the right side of right-to-left text by itself. */
+@utility live-caret {
+  border-inline-start: 2.5px solid var(--caret);
+  border-radius: 1px;
+  margin-inline: 3px -5.5px;
+}
+
+/* Text scrolls out of sight instead of being cut off mid-line where nothing frames it */
+@utility fade-scroll-edges {
+  mask-image: linear-gradient(transparent, #000 24px calc(100% - 24px), transparent);
 }
 
 @layer base {
@@ -299,6 +329,10 @@ textarea,
   ::after {
     animation-duration: 0.01ms !important;
     transition-duration: 0.01ms !important;
+  }
+
+  .animate-caret {
+    animation: none !important;
   }
 
   /* A busy indicator still has to look busy */

@@ -1,28 +1,23 @@
-import { Download, Loader2, Mic, Pause, Play, Settings, Square, X } from "lucide-react";
+import { useNavigate } from "@tanstack/react-router";
+import { Download, Mic, Settings } from "lucide-react";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { ActionSelector } from "../components/ActionSelector";
 import { ChunkProgress } from "../components/ChunkProgress";
 import { LanguageSelector } from "../components/LanguageSelector";
-import { LevelMeter } from "../components/LevelMeter";
+import { LiveTranscript } from "../components/LiveTranscript";
+import { RecordDock } from "../components/RecordDock";
 import { Toast } from "../components/Toast";
 import { ToneSelector } from "../components/ToneSelector";
 import { Button } from "../components/ui/Button";
 import { Callout } from "../components/ui/Callout";
-import { EmptyState } from "../components/ui/EmptyState";
 import { Keys } from "../components/ui/Keys";
-import { SelectorCell, selectorTriggerCls } from "../components/ui/Selector";
+import { selectorTriggerCls } from "../components/ui/Selector";
+import { type HandoffRef, useHandoff } from "../hooks/useHandoff";
 import { useDownloadingModelId } from "../hooks/useLocalSttModels";
 import { useRecording } from "../hooks/useRecording";
-import type { STTEngineLabel } from "../hooks/useRecording";
 import { ENGINE_NAMES } from "../lib/engines";
 import { formatMegabytes, formatShortDuration } from "../lib/formatters";
-import {
-  AUTO,
-  type STTProblem,
-  findPacks,
-  getLanguageLabel,
-  getLanguageStatus,
-} from "../lib/languages";
+import { type STTProblem, findPacks } from "../lib/languages";
 import { cn } from "../lib/utils";
 import type { LocalModel } from "../services/localSttService";
 import { isInTauri } from "../services/sttService";
@@ -33,56 +28,30 @@ import { useTranscriptStore } from "../stores/transcriptStore";
 
 // ─── What the screen is doing ───
 
-type Phase = "ready" | "blocked" | "failed" | "recording" | "paused" | "transcribing";
+type Phase = "ready" | "recording" | "paused" | "transcribing";
 
+/** Announced when it changes. Being ready needs no announcement. */
 const PHASE_LABEL: Record<Phase, string> = {
-  ready: "Ready",
-  blocked: "Not set up",
-  failed: "Not recording",
+  ready: "",
   recording: "Recording",
   paused: "Paused",
   transcribing: "Transcribing",
 };
 
-const PHASE_BORDER: Partial<Record<Phase, string>> = {
-  recording: "border-danger-line",
-  paused: "border-warning-line",
+/** Stands where the text will be. */
+const PLACEHOLDER: Record<Phase, string> = {
+  ready: "",
+  recording: "Start speaking. Text appears each time you pause.",
+  paused: "Paused. Resume to keep going or stop to transcribe.",
+  transcribing: "The transcript opens next.",
 };
 
-function PhaseMark({ phase }: Readonly<{ phase: Phase }>) {
-  if (phase === "paused") {
-    return <Pause size={14} fill="currentColor" strokeWidth={0} className="text-warning-ink" />;
-  }
-  if (phase === "transcribing") return <Loader2 size={14} className="animate-spin text-ink-3" />;
-  return (
-    <span
-      className={cn(
-        "size-2.5 rounded-full",
-        phase === "recording" ? "bg-danger dark:bg-danger-ink" : "border-2 border-ink-3"
-      )}
-    />
-  );
-}
+// ─── Idle ───
 
-/** Browser speech recognition has limits worth knowing before pressing record. */
-function engineHint(engine: STTEngineLabel, language: string): string | null {
-  if (engine !== "device" && engine !== "ollama-device") return null;
-  const hints: string[] = [];
-  if (engine === "ollama-device") {
-    hints.push(
-      "Ollama doesn't support audio transcription, so browser speech recognition is used instead."
-    );
-  }
-  if (language === AUTO) {
-    hints.push(
-      "Browser speech recognition treats Auto-detect as English. Choose your language for best accuracy."
-    );
-  } else if (getLanguageStatus(language, "device", [], undefined).kind === "unreliable") {
-    hints.push(
-      `${getLanguageLabel(language)} works best with AI transcription (Groq or OpenAI). Browser speech recognition may be inaccurate.`
-    );
-  }
-  return hints.length > 0 ? hints.join(" ") : null;
+function getSetupLabel(problem: STTProblem): string {
+  if (problem.needsDownload) return "Download a model to record";
+  if (problem.needsLanguage) return "Choose a language to record";
+  return "Set up transcription to record";
 }
 
 /** Says what to do before the first recording and opens the place to do it. */
@@ -104,20 +73,20 @@ function SetupState({
 
   if (downloading) {
     return (
-      <EmptyState
+      <StageText
         title="Downloading a model"
         action={<Button onClick={onOpenSettings}>Show progress</Button>}
       >
         {downloading.label} ({formatMegabytes(downloading.sizeBytes)}). You can record as soon as
         it&apos;s done.
-      </EmptyState>
+      </StageText>
     );
   }
   return (
-    <EmptyState
+    <StageText
       title={problem.title}
       action={
-        <Button variant={problem.needsDownload ? "primary" : "secondary"} onClick={onOpenSettings}>
+        <Button variant="primary" onClick={onOpenSettings}>
           {problem.needsDownload ? <Download size={14} /> : <Settings size={14} />}
           {problem.needsDownload ? "Choose a model" : "Open Settings"}
         </Button>
@@ -129,35 +98,131 @@ function SetupState({
           {model.label} · {formatMegabytes(model.sizeBytes)}
         </p>
       ))}
-    </EmptyState>
+    </StageText>
   );
 }
 
-function getSetupLabel(problem: STTProblem): string {
-  if (problem.needsDownload) return "Download a model to record";
-  if (problem.needsLanguage) return "Choose a language to record";
-  return "Set up transcription to record";
+/** What the start button does or what it is waiting for. */
+function StageText({
+  title,
+  children,
+  action,
+}: Readonly<{ title: string; children?: ReactNode; action?: ReactNode }>) {
+  return (
+    <>
+      <h1 className="mt-5 text-title font-semibold tracking-[-0.01em] text-ink">{title}</h1>
+      {children && (
+        <div className="mt-1.5 max-w-[46ch] text-balance text-body text-ink-2">{children}</div>
+      )}
+      {action && <div className="mt-4">{action}</div>}
+    </>
+  );
+}
+
+/** The centre of the screen until a recording starts. */
+function StartButton({
+  handoff,
+  problem,
+  onClick,
+}: Readonly<{ handoff: HandoffRef; problem: STTProblem | null; onClick: () => void }>) {
+  const { groupRef, controlRef } = useHandoff<HTMLDivElement>(handoff);
+  return (
+    <div ref={groupRef}>
+      <button
+        ref={controlRef}
+        type="button"
+        onClick={onClick}
+        aria-label={problem ? getSetupLabel(problem) : "Start recording"}
+        aria-keyshortcuts={problem ? undefined : "Space"}
+        title={problem ? getSetupLabel(problem) : "Start recording (Space)"}
+        className={cn(
+          "flex size-24 items-center [@media(min-height:800px)]:size-28 justify-center rounded-full transition-[background-color,scale] active:scale-[0.97]",
+          // Not the thing to press yet: the button below it is
+          problem
+            ? "border border-line-strong bg-raised text-ink-3 hover:text-ink"
+            : "bg-accent text-on-accent shadow-overlay hover:bg-accent-hover active:bg-accent-active"
+        )}
+      >
+        <Mic size={36} strokeWidth={1.75} aria-hidden="true" />
+      </button>
+    </div>
+  );
+}
+
+function LastRecording({
+  id,
+  text,
+  duration,
+}: Readonly<{ id: string; text: string; duration: number }>) {
+  const navigate = useNavigate();
+  return (
+    <section
+      aria-labelledby="last-recording-title"
+      className="mx-auto w-full max-w-[640px] shrink-0 border-t border-line pt-3 pb-4"
+    >
+      <div className="flex items-center gap-2 text-label">
+        <h2 id="last-recording-title" className="font-medium text-ink-2">
+          Last recording
+        </h2>
+        <span className="tabular-nums text-ink-3">{formatShortDuration(duration)}</span>
+        <Button
+          size="sm"
+          variant="ghost"
+          className="-mr-2.5 ml-auto"
+          onClick={() => void navigate({ to: "/transcript/$id", params: { id } })}
+        >
+          Open transcript
+        </Button>
+      </div>
+      <p
+        dir="auto"
+        className="mt-0.5 line-clamp-3 select-text text-[14px] leading-[22px] text-ink-2 [overflow-wrap:anywhere]"
+      >
+        {text}
+      </p>
+    </section>
+  );
+}
+
+// ─── Keyboard ───
+
+/** Space belongs to whatever has the focus or lies on top of the page. */
+function isSpaceTaken(e: KeyboardEvent): boolean {
+  return (
+    e.defaultPrevented ||
+    e.metaKey ||
+    e.ctrlKey ||
+    e.altKey ||
+    e.shiftKey ||
+    (e.target !== document.body && e.target !== document.documentElement) ||
+    document.querySelector("[role=dialog], [role=menu]") !== null
+  );
+}
+
+/** Space presses the main button while nothing else has the focus. */
+function useSpaceKey(onPress: (() => void) | null) {
+  const onPressRef = useRef(onPress);
+  onPressRef.current = onPress;
+
+  useEffect(() => {
+    function onKeyDown(e: KeyboardEvent) {
+      if (e.key !== " " || isSpaceTaken(e)) return;
+      e.preventDefault();
+      if (!e.repeat) onPressRef.current?.();
+    }
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
+  }, []);
 }
 
 // ─── Page ───
 
 export function RecordingPage() {
-  const { isRecording, duration, language, setLanguage, setToneMode } = useRecordingStore();
-  const defaultLanguage = useSettingsStore((s) => s.defaultLanguage);
-  const defaultToneMode = useSettingsStore((s) => s.defaultToneMode);
+  const { isRecording, duration, language } = useRecordingStore();
   const dictationShortcut = useSettingsStore((s) => s.dictationShortcut);
   const setSettingsOpen = useSettingsModalStore((s) => s.setOpen);
 
-  // Apply defaults from settings on first mount
-  const defaultsApplied = useRef(false);
-  useEffect(() => {
-    if (defaultsApplied.current) return;
-    defaultsApplied.current = true;
-    setLanguage(defaultLanguage);
-    setToneMode(defaultToneMode);
-  }, [defaultLanguage, defaultToneMode, setLanguage, setToneMode]);
-
-  const { interimText, sessions, currentId } = useTranscriptStore();
+  const { sessions, currentId } = useTranscriptStore();
   const {
     toggleRecording,
     cancelRecording,
@@ -166,13 +231,21 @@ export function RecordingPage() {
     error,
     chunkStatuses,
     subscribeToLevel,
-    sttEngine,
+    engine,
     setupProblem,
     localModels,
     isPaused,
   } = useRecording();
 
+  const handoff: HandoffRef = useRef(null);
   const [cancelToast, setCancelToast] = useState(false);
+  // Until the transcript opens, also while no part is being transcribed yet or any more
+  const [isStopping, setIsStopping] = useState(false);
+
+  function handleToggle() {
+    setIsStopping(isRecording);
+    toggleRecording();
+  }
 
   function handleCancel() {
     cancelRecording();
@@ -180,233 +253,108 @@ export function RecordingPage() {
     setTimeout(() => setCancelToast(false), 2000);
   }
 
-  const openTranscriptionSettings = () => setSettingsOpen(true, "transcription");
-
-  const openProblemSettings = () => setSettingsOpen(true, setupProblem?.section);
-
-  const scrollRef = useRef<HTMLDivElement>(null);
   const rawText = sessions.find((s) => s.id === currentId)?.rawText ?? "";
-
-  // Auto-scroll transcript area as text grows
-  // biome-ignore lint/correctness/useExhaustiveDependencies: the texts are what grows
-  useEffect(() => {
-    if (scrollRef.current) {
-      scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
-    }
-  }, [rawText, interimText]);
 
   let phase: Phase = "ready";
   if (isRecording) phase = isPaused ? "paused" : "recording";
-  else if (chunkStatuses.some((c) => c.status === "pending")) phase = "transcribing";
-  else if (error) phase = "failed";
-  else if (setupProblem) phase = "blocked";
+  // Without a session there was nothing to transcribe: it stopped before the microphone started
+  else if (isStopping && currentId !== null) phase = "transcribing";
 
-  const isBrowserSpeech = sttEngine === "device" || sttEngine === "ollama-device";
-  const engineName = ENGINE_NAMES[sttEngine];
-  const hint = engineHint(sttEngine, language);
-  const hasText = rawText !== "" || interimText !== "";
-  const showsDuration = isRecording || phase === "transcribing" || hasText;
+  const isBlocked = !isRecording && setupProblem !== null;
+  useSpaceKey(phase === "transcribing" || isBlocked ? null : handleToggle);
 
-  let button = {
-    label: "Start recording",
-    icon: <Mic size={24} />,
-    cls: "bg-accent hover:bg-accent-hover active:bg-accent-active",
-    onClick: toggleRecording,
-  };
-  if (isRecording) {
-    button = {
-      label: "Stop and transcribe",
-      icon: <Square size={18} fill="currentColor" />,
-      cls: "bg-danger hover:bg-danger-hover active:bg-danger-active",
-      onClick: toggleRecording,
-    };
-  } else if (phase === "transcribing") {
-    button = {
-      ...button,
-      label: "Finishing transcript",
-      icon: <Loader2 size={22} className="animate-spin" />,
-    };
-  } else if (setupProblem) {
-    // Recording can't start yet, so lead to where that is fixed
-    button = {
-      ...button,
-      label: getSetupLabel(setupProblem),
-      onClick: openProblemSettings,
-    };
-  }
-
-  let emptyStage: ReactNode;
-  if (isRecording) {
-    emptyStage = (
-      <EmptyState title={isPaused ? "Recording is paused" : "Start speaking"}>
-        {isPaused
-          ? "Resume to keep going or stop to transcribe what you have."
-          : isBrowserSpeech
-            ? "Your words appear here as you talk."
-            : "Text appears here each time you pause."}
-      </EmptyState>
-    );
-  } else if (phase === "transcribing") {
-    emptyStage = (
-      <EmptyState title="Transcribing your recording">The transcript opens next.</EmptyState>
-    );
-  } else if (setupProblem) {
-    emptyStage = (
-      <SetupState
-        problem={setupProblem}
-        language={language}
-        models={localModels}
-        onOpenSettings={openProblemSettings}
-      />
-    );
-  } else {
-    emptyStage = (
-      <EmptyState title="Record and get clean text">
-        Your transcript appears here while you speak.
-        {isInTauri() && dictationShortcut && (
-          <p className="mt-2.5">
-            Press <Keys shortcut={dictationShortcut} /> to dictate into any app.
-          </p>
-        )}
-      </EmptyState>
-    );
-  }
+  const openProblemSettings = () => setSettingsOpen(true, setupProblem?.section);
 
   return (
-    <div className="mx-auto flex h-full max-w-[688px] flex-col gap-3 px-6 pt-2 pb-5">
+    <div className="flex h-full flex-col">
+      <output className="sr-only">{PHASE_LABEL[phase]}</output>
+
       {/* What the recording will use */}
-      <div className="grid shrink-0 grid-cols-4 divide-x divide-line overflow-hidden rounded-card border border-line bg-panel">
+      <div className="flex shrink-0 items-center justify-center gap-1 px-8 pt-2 pb-1.5">
         <button
           type="button"
-          onClick={openTranscriptionSettings}
-          aria-label={`Engine: ${engineName}. Change in Settings`}
-          className={selectorTriggerCls.cell}
+          title="Engine"
+          onClick={() => setSettingsOpen(true, "transcription")}
+          aria-label={`Engine: ${ENGINE_NAMES[engine]}. Change in Settings`}
+          className={cn(selectorTriggerCls.line, "shrink-0")}
         >
-          <SelectorCell label="Engine" value={engineName} icon={<Settings size={13} />} />
+          {ENGINE_NAMES[engine]}
+          <Settings size={13} aria-hidden="true" className="text-ink-3" />
         </button>
         <LanguageSelector />
         <ToneSelector />
         <ActionSelector />
       </div>
 
-      {/* Live transcript */}
-      <section
-        aria-label="Transcript"
-        className={cn(
-          "flex min-h-0 flex-1 flex-col rounded-card border border-line-strong bg-field shadow-control transition-colors",
-          PHASE_BORDER[phase]
-        )}
-      >
-        <div className="flex h-11 shrink-0 items-center gap-3 px-4">
-          <output className="mr-auto flex items-center gap-2 text-body font-semibold text-ink">
-            <span aria-hidden="true" className="flex size-4 items-center justify-center">
-              <PhaseMark phase={phase} />
-            </span>
-            {phase === "ready" && hasText ? "Last recording" : PHASE_LABEL[phase]}
-          </output>
-          {/* Browser speech recognition owns the microphone and reports no level */}
-          {isRecording && !isBrowserSpeech && (
-            <LevelMeter subscribe={subscribeToLevel} paused={isPaused} />
-          )}
-          <p
-            role="timer"
-            aria-label="Recording length"
-            className={cn(
-              // As wide as 00:00, so the meter beside it stays put
-              "min-w-[62px] text-right text-timer font-medium tabular-nums tracking-[-0.01em]",
-              phase === "recording" ? "text-ink" : "text-ink-3"
+      {phase === "ready" ? (
+        <div className="flex min-h-0 flex-1 flex-col overflow-y-auto px-8">
+          <div className="my-auto flex flex-col items-center pt-5 pb-12 text-center">
+            <StartButton
+              handoff={handoff}
+              problem={setupProblem}
+              onClick={setupProblem ? openProblemSettings : handleToggle}
+            />
+            {setupProblem ? (
+              <SetupState
+                problem={setupProblem}
+                language={language}
+                models={localModels}
+                onOpenSettings={openProblemSettings}
+              />
+            ) : (
+              <StageText title="Start recording">
+                {isInTauri() && dictationShortcut && (
+                  <p className="flex items-center gap-1.5">
+                    <Keys shortcut={dictationShortcut} /> to dictate into any app
+                  </p>
+                )}
+              </StageText>
             )}
-          >
-            {formatShortDuration(showsDuration ? duration : 0)}
-          </p>
-        </div>
-
-        <div ref={scrollRef} className="flex min-h-0 flex-1 flex-col overflow-y-auto">
-          {hasText ? (
-            <p
-              aria-live="polite"
-              dir="auto"
-              className="prose-text select-text px-5 pt-1 pb-4 text-ink"
-            >
-              {rawText}
-              {interimText && (
-                <span className="text-ink-3">
-                  {rawText && " "}
-                  {interimText.trim()}
-                </span>
-              )}
-            </p>
-          ) : (
-            emptyStage
-          )}
-        </div>
-
-        {chunkStatuses.length > 0 && (
-          <div className="shrink-0 border-t border-line px-5 py-2.5">
-            <ChunkProgress statuses={chunkStatuses} />
+            {error && (
+              <Callout tone="danger" className="mt-5 max-w-[460px] text-left">
+                {error}
+              </Callout>
+            )}
           </div>
-        )}
-      </section>
-
-      {error && (
-        <Callout tone="danger" className="shrink-0">
-          {error}
-        </Callout>
-      )}
-      {/* The last recording's text takes the place of the empty state that says this */}
-      {phase === "blocked" && hasText && (
-        <Callout tone="warning" className="shrink-0">
-          {setupProblem?.message}
-        </Callout>
-      )}
-      {!error && hint && (
-        <Callout tone="info" className="shrink-0">
-          {hint}
-        </Callout>
-      )}
-
-      {/* Transport. The main button never moves, whatever the state. */}
-      <div className="grid shrink-0 grid-cols-[1fr_auto_1fr] items-center gap-5 pt-1">
-        <div className="flex justify-end">
-          {isRecording && (
-            <Button variant="ghost" onClick={handleCancel} className="animate-enter">
-              <X size={14} />
-              Cancel
-            </Button>
+          {rawText !== "" && currentId !== null && (
+            <LastRecording id={currentId} text={rawText} duration={duration} />
           )}
         </div>
-        <button
-          type="button"
-          onClick={button.onClick}
-          disabled={phase === "transcribing"}
-          aria-label={isRecording ? "Stop recording" : button.label}
-          aria-describedby="record-button-label"
-          className={cn(
-            "flex size-[60px] items-center justify-center rounded-full text-on-accent shadow-overlay transition-[background-color,scale] active:scale-[0.97] disabled:bg-track disabled:text-ink disabled:shadow-none",
-            button.cls
-          )}
-        >
-          {button.icon}
-        </button>
-        <div>
-          {isRecording && !isBrowserSpeech && (
-            <Button
-              variant="ghost"
-              onClick={isPaused ? resumeRecording : pauseRecording}
-              className="animate-enter"
-            >
-              {isPaused ? <Play size={14} /> : <Pause size={14} />}
-              {isPaused ? "Resume" : "Pause"}
-            </Button>
-          )}
-        </div>
-        <p
-          id="record-button-label"
-          className="col-span-3 -mt-3 text-center text-label font-medium text-ink-2"
-        >
-          {button.label}
-        </p>
-      </div>
+      ) : (
+        <>
+          <LiveTranscript
+            text={rawText}
+            placeholder={PLACEHOLDER[phase]}
+            live={phase !== "paused"}
+          />
+          <div className="flex shrink-0 flex-col items-center px-8 pt-1 pb-5">
+            {error && (
+              <Callout tone="danger" className="mb-3 w-full max-w-[640px]">
+                {error}
+              </Callout>
+            )}
+            {/* Its line is always there, so the text above never moves for it. Parts that take
+                no time to transcribe pass without a flash. */}
+            <div className="mb-2.5 h-[17px]">
+              {chunkStatuses.some((c) => c.status !== "done") && (
+                <div className="animate-enter [animation-delay:400ms] [animation-fill-mode:backwards]">
+                  <ChunkProgress statuses={chunkStatuses} />
+                </div>
+              )}
+            </div>
+            <RecordDock
+              phase={phase}
+              duration={duration}
+              subscribeToLevel={subscribeToLevel}
+              handoff={handoff}
+              onCancel={handleCancel}
+              onPause={pauseRecording}
+              onResume={resumeRecording}
+              onStop={handleToggle}
+            />
+          </div>
+        </>
+      )}
 
       <Toast message="Recording cancelled" show={cancelToast} />
     </div>

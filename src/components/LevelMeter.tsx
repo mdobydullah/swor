@@ -22,7 +22,7 @@ interface LevelMeterProps {
 /**
  * Microphone level while recording. Mount it for one recording: it starts out flat.
  * Levels are drawn straight to the DOM and never cause a render. Hidden from assistive
- * technology, because the state next to it already says what is happening.
+ * technology, because the page announces the state. Drawn in the colour of the text around it.
  */
 export function LevelMeter({ subscribe, paused }: Readonly<LevelMeterProps>) {
   const stripRef = useRef<HTMLSpanElement>(null);
@@ -66,7 +66,7 @@ export function LevelMeter({ subscribe, paused }: Readonly<LevelMeterProps>) {
       style={{ width: VISIBLE_BARS * BAR_PITCH_PX }}
       className={cn(
         "relative block h-6 shrink-0 animate-enter overflow-hidden",
-        paused ? "text-ink-3 opacity-50" : "text-danger dark:text-danger-ink"
+        paused && "opacity-40"
       )}
     >
       <span ref={stripRef} className="absolute top-0 right-0 h-full w-0 will-change-transform">

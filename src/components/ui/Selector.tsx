@@ -2,37 +2,24 @@ import { ChevronDown, TriangleAlert } from "lucide-react";
 import { type ReactNode, useRef, useState } from "react";
 import { Menu } from "./Menu";
 
-/** `cell` spells out label and value for the Record screen; `compact` shows the value only. */
-export type SelectorVariant = "cell" | "compact";
+/** `line` for the Record screen, where it is all there is around the button; `compact` for toolbars. */
+export type SelectorVariant = "line" | "compact";
 
 export const selectorTriggerCls: Record<SelectorVariant, string> = {
-  cell: "flex h-12 w-full min-w-0 items-center gap-1 px-2.5 text-left transition-colors hover:bg-hover aria-expanded:bg-hover active:bg-pressed focus-visible:-outline-offset-2",
+  line: "inline-flex h-control min-w-0 max-w-44 items-center gap-1 rounded-control px-2 text-body text-ink-2 transition-colors hover:bg-hover hover:text-ink aria-expanded:bg-pressed aria-expanded:text-ink active:bg-pressed",
   compact:
     "inline-flex h-control min-w-0 items-center gap-1 rounded-control px-2 text-label font-medium text-ink-2 transition-colors hover:bg-hover hover:text-ink aria-expanded:bg-pressed aria-expanded:text-ink active:bg-pressed",
 };
-
-export function SelectorCell({
-  label,
-  value,
-  icon,
-}: Readonly<{ label: string; value: string; icon: ReactNode }>) {
-  return (
-    <>
-      <span className="min-w-0 flex-1">
-        <span className="block text-caption text-ink-3">{label}</span>
-        <span className="block truncate text-body font-medium text-ink">{value}</span>
-      </span>
-      <span className="shrink-0 text-ink-3">{icon}</span>
-    </>
-  );
-}
 
 interface SelectorProps {
   label: string;
   value: string;
   variant?: SelectorVariant;
-  /** Set when the value has no effect yet. The menu says why. */
-  attention?: boolean;
+  /**
+   * Set when the value has no effect yet or a string when something else is wrong with it. The
+   * menu says why.
+   */
+  attention?: boolean | string;
   /** Which edge of the trigger the menu lines up with. */
   align?: "start" | "end";
   children: (close: () => void) => ReactNode;
@@ -42,7 +29,7 @@ interface SelectorProps {
 export function Selector({
   label,
   value,
-  variant = "cell",
+  variant = "line",
   attention = false,
   align,
   children,
@@ -50,12 +37,7 @@ export function Selector({
   const [open, setOpen] = useState(false);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const close = () => setOpen(false);
-  const icon = (
-    <span className="flex items-center gap-1">
-      {attention && <TriangleAlert size={13} aria-hidden="true" className="text-warning-ink" />}
-      <ChevronDown size={14} aria-hidden="true" />
-    </span>
-  );
+  const attentionText = attention === true ? "not set up" : attention;
 
   return (
     <>
@@ -64,19 +46,16 @@ export function Selector({
         type="button"
         aria-haspopup="menu"
         aria-expanded={open}
-        aria-label={`${label}: ${value}${attention ? ", not set up" : ""}`}
-        title={variant === "compact" ? label : undefined}
+        aria-label={`${label}: ${value}${attentionText ? `, ${attentionText}` : ""}`}
+        title={label}
         onClick={() => setOpen((v) => !v)}
         className={selectorTriggerCls[variant]}
       >
-        {variant === "cell" ? (
-          <SelectorCell label={label} value={value} icon={icon} />
-        ) : (
-          <>
-            <span className="truncate">{value}</span>
-            <span className="shrink-0 text-ink-3">{icon}</span>
-          </>
-        )}
+        <span className="truncate">{value}</span>
+        <span className="flex shrink-0 items-center gap-1 text-ink-3">
+          {attention && <TriangleAlert size={13} aria-hidden="true" className="text-warning-ink" />}
+          <ChevronDown size={14} aria-hidden="true" />
+        </span>
       </button>
       <Menu open={open} onClose={close} anchor={triggerRef.current} label={label} align={align}>
         {children(close)}

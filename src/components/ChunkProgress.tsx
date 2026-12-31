@@ -3,7 +3,7 @@ import { cn } from "../lib/utils";
 
 const PART_CLS: Record<ChunkStatus["status"], string> = {
   pending: "animate-skeleton bg-track",
-  done: "bg-accent",
+  done: "bg-ink-3",
   error: "bg-danger",
 };
 
