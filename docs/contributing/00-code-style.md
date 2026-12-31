@@ -2,10 +2,12 @@
 
 ## General Rules
 
-- **TypeScript strict mode** — zero `any` types
-- **Biome** for formatting and linting — run `npm run lint` before committing
+- **TypeScript strict mode**, zero `any` types
+- **Biome** for formatting and linting. Run `npx biome check <files>` on the files you changed. `npm run lint` rewrites everything under `src`
 - **No `console.log`** in production code
-- **Mobile-first** responsive layout
+- **Desktop only.** The window is at least 800 x 500 px
+- **Reuse** existing services, hooks and components before creating new ones
+- **Text** (docs, comments, UI): plain sentences, no dashes as punctuation and no comma before "and" or "or"
 
 ---
 
@@ -13,20 +15,28 @@
 
 ### API Calls
 
-All API calls live in `src/services/` — never in components or stores directly.
+All API calls live in `src/services/`, never in components or stores directly.
 
 ```
 ✅ src/services/llmService.ts → calls Groq/OpenAI
 ❌ src/pages/TranscriptPage.tsx → calls fetch() directly
 ```
 
+### Provider Rule
+
+A request only goes to the provider the user selected. `resolveProvider` in `src/lib/providerSetup.ts` is the only source of a base URL. Never add a default or fallback provider.
+
+### Error Messages
+
+Users see plain sentences, never raw response bodies. API errors go through `src/lib/apiError.ts`.
+
 ### Validation
 
-Use **Zod** for all external API response validation.
+Use **Zod** to validate JSON from external APIs and on-device commands.
 
 ### Async State
 
-Use **TanStack Query** for async operations in components — never raw `fetch` or `useEffect` + `useState` for API calls.
+Use **TanStack Query** for async operations in components, never raw `fetch` or `useEffect` + `useState` for API calls.
 
 ### Store Pattern
 
@@ -36,7 +46,7 @@ Zustand with persist middleware for anything that should survive app restart:
 export const useSettingsStore = create<SettingsStore>()(
   persist(
     (set) => ({ /* state + actions */ }),
-    { name: "settings-store" }
+    { name: "settings", storage: createJSONStorage(() => createTauriStorage("settings.json")) }
   )
 );
 ```
@@ -47,21 +57,21 @@ export const useSettingsStore = create<SettingsStore>()(
 
 ### Error Boundaries
 
-Every page should be wrapped in an error boundary.
+Every page should be wrapped in an error boundary. This is a goal: none exists yet.
 
 ### Loading States
 
 Every async operation needs three states:
-- **Loading** — skeleton or spinner
-- **Error** — actionable error message
-- **Empty** — helpful empty state (not just blank)
+- **Loading:** skeleton or spinner
+- **Error:** actionable error message
+- **Empty:** helpful empty state (not just blank)
 
 ### Dark Mode
 
-All components must support dark mode. Use `dark:` Tailwind variants:
+All components must support dark mode. Use the color tokens, which cover both themes:
 
 ```tsx
-<div className="bg-white dark:bg-zinc-950 text-zinc-900 dark:text-white">
+<div className="bg-canvas text-ink">
 ```
 
 See [Theming](../features/04-theming.md) for color tokens.
@@ -73,13 +83,14 @@ See [Theming](../features/04-theming.md) for color tokens.
 | Directory | Contains | Rule |
 |-----------|----------|------|
 | `components/` | Shared UI components | Reusable, no page-specific logic |
-| `components/ui/` | shadcn/ui components | Auto-generated, don't edit manually |
+| `components/ui/` | Design system primitives | Reuse before hand-rolling a control |
 | `pages/` | Route-level page components | One per route |
+| `pages/settings/` | Settings sections | One per section |
 | `stores/` | Zustand stores | One per domain (recording, settings, etc.) |
 | `services/` | External API logic | All fetch/invoke calls here |
 | `hooks/` | Custom React hooks | Complex logic extracted from pages |
 | `types/` | TypeScript type definitions | Shared types |
-| `lib/` | Utilities, constants, helpers | Pure functions, no side effects |
+| `lib/` | Utilities, constants and helpers | Pure functions, no side effects |
 
 ---
 
@@ -99,12 +110,12 @@ See [Theming](../features/04-theming.md) for color tokens.
 ## Technical Constraints
 
 - Each audio chunk must be **under 25MB** (OpenAI hard limit)
-- Chunk on **30s intervals** OR **1.5s silence detection**
-- Always send `language` hint to STT API calls
-- Compress to **opus** before upload — do not send raw WAV
+- Chunk on **30s intervals** or **1.5s of silence**
+- Always send the `language` hint to STT API calls, except for Auto-detect
+- Record compressed audio (**opus** where available), never raw WAV
 - Skip LLM cleanup if text is **under 5 words**
 - Handle mic permission denied with clear, actionable UI message
-- Web platform: fallback to Web Speech API, no Tauri native features
+- Guard Tauri-only code, so the frontend still runs in browser dev mode
 
 ---
 
@@ -113,7 +124,7 @@ See [Theming](../features/04-theming.md) for color tokens.
 Follow [Conventional Commits](https://www.conventionalcommits.org/):
 
 ```
-feat: add Hindi language support
+feat: add folder drag and drop to notes
 fix: prevent cleanup from answering questions
 chore: bump version to 1.2.0
 docs: update settings documentation

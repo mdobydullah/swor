@@ -50,3 +50,7 @@ coverage/
 
 # Vite
 *.local
+
+# Local assistant notes and settings
+CLAUDE.local.md
+.claude/settings.local.json

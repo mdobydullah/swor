@@ -1,0 +1,374 @@
+# Floating Volume Window & Quick Record
+
+## Overview
+
+The floating volume window is a small always-on-top pill that appears during quick-record (global shortcut) to show recording status, volume visualization, the recording controls and the reason when something goes wrong. It allows users to record, transcribe, clean and paste text into any app without leaving it.
+
+---
+
+## Quick Record Flow
+
+```
+1. User presses the shortcut (default Alt+D) or the mic button of the idle float
+2. checkBackgroundSTTReady(): if transcription can't work (browser speech
+   recognition selected, missing key/endpoint, no on-device model), show why, stop here
+3. beginRecordingActivity(): latency-critical NSActivity (no timer throttling)
+4. Capture document.activeElement (paste-at-origin target if Swor is focused)
+5. saveFocus({ fromFloat, inTextField }): chooses the paste target (table below):
+   returns isSelf: true for Swor's own field, else remembers the other app's PID
+6. If external (!isSelf): enterRecordingKeepalive(): make the main window an
+   invisible, click-through, floating-level overlay so WebKit cannot suspend it
+7. showVolumeFloat(): show + position the pill window
+8. Start MediaRecorder; audio chunks are transcribed in parallel
+9. User presses the shortcut again (or 3s silence auto-stops). The last chunk is
+   included, unless nothing was heard since the previous one
+10. Float shows the processing state
+11. All chunks joined -> LLM cleanup
+12. Route the result by target:
+    - Self  -> hideVolumeFloat() + insert text directly into the focused field
+               (native value setter + input event; no clipboard, no Cmd+V)
+    - External -> copyAndPaste(): clipboard.writeText() then hide_and_paste()
+               (hide float + restore focus + Cmd+V)
+13. Save to history (if auto-save enabled)
+14. endSession(): show the notice or return the float to idle/hidden; then
+    exitRecordingKeepalive() + endRecordingActivity()
+```
+
+Every way a session can end (success, failure, cancel, silence) goes through
+`endSession()`, so the keepalive overlay and the activity token are always released.
+
+### When something goes wrong
+
+| Situation | Pasted | Notice |
+|-----------|--------|--------|
+| Not ready (step 2), microphone unavailable | nothing | error: the reason and the fix |
+| Every chunk failed | nothing | error: the first failure |
+| Some chunks failed | what was transcribed | error: part is missing and why |
+| Paste refused or no field focused in Swor | text stays on the clipboard | info: press Cmd/Ctrl+V and why |
+| Clipboard write failed | nothing | error (and whether History has the text) |
+| AI cleanup action failed | text as it was before that action | info: the reason |
+| Nothing said | nothing | none |
+
+Failed chunks never leave placeholder text in the document. The notice appears in
+the float and in the main window (`QuickRecordNotice`) until dismissed or the next
+quick record. The main window's copy is set only after pasting is over and never
+takes focus, so it can't disturb a paste. A normal successful paste shows nothing.
+
+### Paste target: self vs external ("paste at origin")
+
+Text lands wherever the cursor was when recording started (`choose_paste_target`):
+
+| Frontmost app at start | Started with | Target |
+|------------------------|--------------|--------|
+| Another app | shortcut or float | That app |
+| Swor | shortcut | Swor's focused field |
+| Swor, cursor in a text field of the main window | float | Swor's focused field |
+| Swor, otherwise | float | The last other app, which is brought to the front right away. Swor if there is none |
+| Unknown | shortcut or float | The last other app. If there is none, the text stays on the clipboard |
+
+- **Swor's field:** JS inserts directly into `document.activeElement` (works with
+  controlled React inputs like the notes editor). Without a usable field, the text goes
+  to the clipboard and the notice says so.
+- **Another app:** clipboard → restore focus if it was lost → Cmd+V (Rust).
+
+`save_focus` returns a boolean (`isSelf`) so the JS layer can branch. The
+self path never touches the clipboard, so it can't wipe a pasted-and-cleared
+clipboard on failure.
+
+> The Notes page also has its own mic button (`useNoteRecording`) that inserts
+> directly via an `onText` callback, the simplest path for in-note dictation.
+> The global shortcut is the bonus that also works into external apps.
+
+---
+
+## Window Configuration
+
+Defined in `src-tauri/tauri.conf.json`:
+
+```json
+{
+  "label": "volume-float",
+  "url": "src/volume-float.html",
+  "width": 240,
+  "height": 46,
+  "resizable": false,
+  "decorations": false,
+  "transparent": true,
+  "alwaysOnTop": true,
+  "acceptFirstMouse": true,
+  "visible": false,
+  "skipTaskbar": true,
+  "shadow": false
+}
+```
+
+- `acceptFirstMouse`: the buttons react to the first click even though the float isn't the key window
+- Never takes the keyboard or activates Swor when clicked or dragged (macOS, see below)
+- Position saved to `float-position.json` in app data whenever the float is hidden and restored on app restart; defaults to bottom-right
+- `macOSPrivateApi: true` required for transparent background
+
+### Clicks don't activate Swor (macOS)
+
+Clicking an ordinary window activates its app, so the text field the user wants to
+dictate into would lose the keyboard. `keep_float_from_activating()` (called at setup)
+prevents that with `-[NSWindow _setPreventsActivation:]` and `set_focusable(false)`.
+
+- This is the effect of a non-activating `NSPanel`, without the panel. Tao only creates
+  `NSWindow`s. Adding the panel style to an existing window has no effect on activation
+  (the window server's flag is set at creation). Swapping the window's class crashed
+  when the window was closed.
+- The setter is private (the app already uses `macOSPrivateApi`). If a macOS version
+  lacks it, the float stays an ordinary window: clicks activate Swor. The target
+  rules above send the text back to the last other app.
+- Debug builds print the float's window properties at startup and every paste target
+  decision to stderr, prefixed `[focus]`.
+- **Windows / Linux:** nothing prevents activation there. A click can focus the float;
+  pasting relies on the system returning focus to the previous window once it is hidden.
+
+### Capabilities (`capabilities/float.json`)
+
+- `core:default`
+- `core:window:allow-start-dragging`
+
+Growing for a notice needs no extra window permission: it goes through Swor's own
+`expand_float_window` / `collapse_float_window` commands.
+
+---
+
+## Float Window Implementation
+
+The float window is a **standalone HTML page** (`volume-float.html`) with **vanilla TypeScript**, without React. This keeps it lightweight and fast to show.
+
+### States
+
+| State | Mark | Middle | Controls |
+|-------|------|--------|----------|
+| **Idle** (always-show only) | Mic button, starts a recording | The configured shortcut, "to dictate" | None |
+| **Recording** | Red dot | Scrolling level history, timer | Pause, **Stop and paste** (solid), Discard |
+| **Paused** | Amber pause icon | Frozen, dimmed history, timer | Resume (amber), Stop and paste, Discard |
+| **Processing** | Spinner | "Transcribing", final time | None |
+| **Notice** | Red alert / blue clipboard icon | The whole message | Dismiss (a click anywhere works) |
+
+**Notice:** the window grows to 340 px wide and as tall as the text (which scrolls past
+180 px), away from the nearer top/bottom screen edge and inside the work area. It
+dismisses itself after 6 to 20 s depending on length, then returns to the pill's exact
+place (always-show on) or hides. The timer runs in the float because the main
+window's page may be suspended by then.
+
+### Appearance settings
+
+- Text colour "default" picks light or dark text to suit the background colour.
+- Transparent background or opacity below 60%: every part gets its own dark (or, for
+  dark text, light) backing, so it stays readable over any desktop.
+- A notice is always opaque and ignores a text colour with too little contrast.
+
+### Performance rules
+
+- No `backdrop-filter`: CSS can't blur what is behind a transparent OS window.
+- Only `transform` and `opacity` animate. Each level sample (10 per second) sets one
+  bar's `scaleY` once; `requestAnimationFrame` then only moves the strip.
+- No animation frame is requested in silence or in any state but recording. The
+  processing spinner is a CSS transform animation.
+- The timer text is written only when the second changes.
+- `float-hidden` resets the page to idle, so a hidden float does no work.
+- `prefers-reduced-motion`: the history becomes a still row of bars that light up and
+  the spinner fades instead of turning.
+
+---
+
+## Event Communication
+
+The names and payload types live in `services/floatWindowService.ts` (`FloatEvents`,
+`FloatRequest`), shared by both windows.
+
+### Main -> Float (`emitTo("volume-float")`)
+
+| Event | Payload | Purpose |
+|-------|---------|---------|
+| `recording-status` | `{ status: "idle" \| "recording" \| "paused" \| "processing" }` | Switch state (closes an open notice) |
+| `volume-level` | `{ level: number, elapsed: number }` | Level history + timer, 10 per second |
+| `float-config` | `{ bg, opacity, textColor, shortcut: string[], alwaysShow }` | Appearance, shortcut hint, what to do after a notice |
+| `float-notice` | `{ kind: "error" \| "info", message: string }` | Show a notice |
+
+### Rust -> Float
+
+| Event | Payload | Purpose |
+|-------|---------|---------|
+| `float-hidden` | none | The window was hidden: reset to idle |
+
+### Float -> Main (payload `{}`)
+
+| Event | Purpose |
+|-------|---------|
+| `float-ready` | Page loaded: asks for the current config and status |
+| `start-recording` | Mic button in the idle state |
+| `pause-recording` / `resume-recording` | |
+| `stop-recording` | Stop and paste |
+| `cancel-recording` | Discard |
+
+---
+
+## Rust Commands
+
+### `commands/window.rs`
+
+| Command | Purpose |
+|---------|---------|
+| `save_focus(from_float, in_text_field) -> bool` | Chooses the paste target. Returns `true` for Swor's own field; else stores the app's PID and returns `false` |
+| `restore_focus()` | Re-activates the saved PID app |
+| `keep_float_from_activating(app)` | Called once at setup, macOS only: clicks on the float leave the active app alone |
+| `start_frontmost_tracker()` | Spawns a background thread that records the last non-Swor frontmost app PID every 250ms (`LAST_EXTERNAL_PID`); called once at setup |
+| `begin_recording_activity()` | Holds a latency-critical `NSActivity` so background timers (volume, silence, chunk rotation) are not throttled/coalesced during a recording session |
+| `end_recording_activity()` | Releases the recording activity |
+| `enter_recording_keepalive(app)` | Makes the main window an invisible (`alpha=0`), click-through, floating-level overlay so WebKit cannot suspend the page while recording in the background |
+| `exit_recording_keepalive(app)` | Restores the main window (stays invisible if hidden to tray) |
+| `show_float_window(app)` | Sets NSWindow to clear background, shows + positions window. On macOS uses `orderFrontRegardless`, so it never takes keyboard focus |
+| `hide_float_window(app)` | Restores the normal size, saves the position, hides the window, emits `float-hidden`. Does nothing if already hidden |
+| `expand_float_window(app, width, height)` | Grows the float for a notice (logical px) and remembers its place |
+| `collapse_float_window(app)` | Undoes `expand_float_window` |
+| `hide_dock_icon(app)` | Sets window `alpha=0` + click-through (kept **on-screen**, not off-screen) + removes Dock icon + begins NSProcessInfo activity to prevent App Nap |
+| `show_main_window(app)` | Brings the main window to the front, leaving tray-hidden mode if needed. Keeps the position of a window that was only in the background |
+| `show_dock_icon(app)` | Restores window alpha + mouse events + position + Dock icon + ends background activity |
+
+**Statics:**
+- `PREV_APP_PID: AtomicI32`: saved PID of the paste target (`pub(crate)` for paste.rs)
+- `LAST_EXTERNAL_PID: AtomicI32`: last non-Swor frontmost PID, kept current by the tracker thread
+- `TRAY_HIDDEN: AtomicBool`: true while hidden to tray, so keepalive exit restores the right state
+- `POSITIONED: AtomicBool`: tracks if default float position has been set (drag persists)
+- `BG_ACTIVITY_TOKEN / REC_ACTIVITY_TOKEN: AtomicUsize`: NSProcessInfo activity tokens (tray background / recording session)
+
+### `commands/paste.rs`
+
+`hide_and_paste(app)` is reached only for **external** paste targets:
+1. Hides the float window
+2. Activates the saved PID's app, unless it is already frontmost. Fails if there is none or it was closed
+3. Waits 500ms, then up to 1s more until that app is frontmost. Fails if it isn't, rather than typing into another app
+4. Simulates Cmd+V via `osascript` (more reliable than enigo on macOS)
+5. Fails with a user-facing reason if macOS refused the keystroke (Accessibility or Automation permission)
+
+On non-macOS: uses enigo for Ctrl+V simulation. The self-target case does **not**
+call this: JS inserts text directly into the focused field instead.
+
+---
+
+## Background Recording (the hard part)
+
+macOS + WebKit aggressively pause backgrounded webviews. Two distinct mechanisms
+froze background dictation and both must be defeated:
+
+| Mechanism | Symptom | Fix |
+|-----------|---------|-----|
+| **App Nap / timer coalescing** | Backgrounded app's `setInterval` throttled or suspended | `begin_recording_activity()` holds an `NSActivity` with `NSActivityUserInitiated \| NSActivityLatencyCritical` for the whole session |
+| **WebKit page suspension** | A backgrounded/occluded window's page is fully suspended: timer stuck at `00:00`, no volume events | `enter_recording_keepalive()` makes the main window an invisible, click-through, **floating-level** overlay. Floating level = never occluded → page stays "visible" → never suspended |
+
+Key facts:
+
+- macOS window occlusion is **geometric, not alpha-based**: an `alpha=0` window
+  that stays on-screen and uncovered still reports `occlusionState = visible`.
+- A floating window level keeps the (invisible) overlay above the foreground app
+  so nothing covers it, while `setIgnoresMouseEvents:YES` lets clicks pass through
+  to the app underneath, which keeps key focus for the eventual Cmd+V paste.
+- The overlay is only used for **external** targets. When Swor is the foreground
+  target (note dictation) the window stays normal and visible.
+- `hide_dock_icon` keeps the window **on-screen** (not moved to `-10000,-10000`)
+  for the same occlusion reason; the old off-screen move caused suspension.
+
+### Minimize handling
+
+A real macOS minimize (yellow button) miniaturizes the window → WebKit suspends
+it → dictation freezes. There is no `onMinimizeRequested` event in Tauri v2, so
+`useSystemSettings` polls `isMinimized()` whatever the settings and converts a
+minimize into `unminimize()` + `hide_dock_icon()` (tray-hide keeps the webview
+alive). With **Run in background** on, the close (red) button goes to the tray too.
+
+## macOS Transparency
+
+Getting a truly borderless transparent window on macOS requires all of:
+
+1. `transparent: true` + `decorations: false` + `shadow: false` in tauri.conf.json
+2. `macOSPrivateApi: true` at app level
+3. Rust: `NSWindow.setOpaque(NO)` + `setBackgroundColor(clearColor)` + `contentView.setWantsLayer(true)`
+4. CSS: `html, body { background: transparent }`
+5. Pill fills 100% of window (no insets revealing window background)
+
+---
+
+## Global Shortcut
+
+### shortcutService.ts
+
+```typescript
+export const DEFAULT_SHORTCUT = "Alt+D"
+
+registerDictationShortcut(shortcut, onTrigger)
+unregisterDictationShortcut(shortcut)
+// external targets only; rejects if the clipboard write failed
+copyAndPaste(text): Promise<{ result: "pasted" } | { result: "copied", reason: string }>
+```
+
+Shortcut can be customized in Settings -> Preferences. Re-registered whenever the setting changes.
+
+### Accessibility Permission (macOS)
+
+Sending ⌘V to another app needs the user's permission. When the shortcut is pressed
+while idle (`useAccessibilityPrompt`, called from `AppLayout`):
+
+| Permission | User already told (`accessibilityExplained`) | Result |
+|------------|----------------------------------------------|--------|
+| Granted | any | Records. No dialog |
+| Missing | no | Doesn't record. Brings the main window forward and shows `AccessibilityDialog` |
+| Missing | yes | Records. The paste fails, the text stays on the clipboard, the float notice says why |
+
+- If the check itself fails, access is assumed, so it can't block recording. Once the
+  user has been told, the check no longer runs.
+- The dialog re-checks whenever the main window gains focus. Once granted it confirms
+  briefly and closes. If access is still missing it suggests reopening Swor or removing
+  and re-adding it (macOS ties the grant to the code signature, so an ad-hoc signed build
+  loses it on every rebuild).
+- `accessibilityExplained` is set when the dialog closes. It replaces
+  `hasSeenAccessibilityModal`, which older versions set without showing anything. It was
+  renamed rather than migrated: raising the persist version would make an older build
+  discard all settings.
+- Only the shortcut is gated. The float's own mic button records straight away.
+
+| `permissionService.ts` | Command (`commands/permissions.rs`) |
+|------------------------|-------------------------------------|
+| `getAccessibilityStatus()` | `check_accessibility_access() -> { granted, pane }` |
+| `requestAccessibilityAccess()` | `request_accessibility_access()`: asks macOS to prompt, opens the pane |
+
+**macOS 27.3 and later:** the pane is called "System & App Protection Override", apps may
+have to be added with +. Access can be limited to chosen apps. Plain
+`AXIsProcessTrusted()` is true even when only one app is allowed, so the check asks about
+all applications (`kAXTrustedCheckTargetAllApplications`, looked up at runtime).
+
+**Who the permission belongs to:** macOS checks the *responsible* process, for Swor and for
+the `osascript` it starts. For a bundled app opened normally that is Swor. Under
+`tauri dev` or when the binary is run from a shell, it is the terminal or IDE: grant
+access to that app instead. Swor's own entry in the list then has no effect.
+
+**Automation is separate:** `osascript` also needs permission to control System Events.
+The check doesn't cover it; a refusal is reported by the float notice.
+
+---
+
+## Design Decisions
+
+- **No React in float window**: lightweight, fast to show, no framework overhead
+- **osascript over enigo** for Cmd+V: enigo had reliability issues on macOS
+- **Atomic hide_and_paste**: combining hide + focus restore + paste in one Rust command avoids timing issues
+- **Paste at origin**: text lands where the cursor was at record start; self target inserts via JS, external target via Cmd+V
+- **Invisible floating keepalive overlay**: the only reliable way to stop WebKit suspending the backgrounded page during recording
+- **Session-long latency-critical activity**: prevents App Nap throttling in every window state, not just tray-hidden
+- **Processing state in float**: user sees visual feedback while STT/cleanup runs
+
+---
+
+## Known Issues
+
+- **Window border on macOS:** Mostly fixed with `clearColor` + `shadow: false`. May appear faintly on some macOS versions.
+- **Paste reliability:** Using osascript. If issues persist, next step is `CGEventPost` via `core-graphics` crate.
+- **Auto-stop threshold:** `SILENCE_THRESHOLD = 0.01` in useQuickRecord.ts may need tuning.
+- **Recording into another app after Swor was minimized** doesn't start reliably. It works while Swor is in the foreground or behind another app.
+  - Likely cause: WebKit suspends a miniaturized window's page, even when the reroute above catches it shortly after. The global shortcut's JS callback then never runs.
+  - Already tried: the minimize reroute, the session-long `NSActivity`, the keepalive overlay and keeping the tray-hidden window at floating level.
+  - Ideas: handle the shortcut in Rust, move the recording pipeline into the float's webview or stop the window from miniaturizing at the `NSWindow` level.

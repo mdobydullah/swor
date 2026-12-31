@@ -2,6 +2,12 @@
   "name": "swor",
   "private": true,
   "version": "0.1.0",
+  "description": "Desktop voice dictation that types into any app, on-device or with your own API keys",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/mdobydullah/swor.git"
+  },
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -10,8 +16,6 @@
     "tauri": "tauri",
     "tauri:dev": "tauri dev",
     "tauri:build": "tauri build",
-    "tauri:ios": "tauri ios dev",
-    "tauri:android": "tauri android dev",
     "lint": "biome check --apply ./src",
     "format": "biome format --write ./src"
   },

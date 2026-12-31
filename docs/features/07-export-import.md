@@ -6,8 +6,7 @@ Export and import settings and notes from **Settings → Data** section.
 
 ## Overview
 
-- **Free users** — manual export/import via JSON files with native file dialogs
-- **Paid users** — cloud sync via S3 (planned, not yet implemented)
+Manual export and import of JSON files, with native file dialogs. There is no cloud sync.
 
 ---
 
@@ -35,6 +34,7 @@ Export and import settings and notes from **Settings → Data** section.
   "exportedAt": "2026-03-16T...",
   "settings": {
     "defaultLanguage": "auto",
+    "languages": [{ "code": "en" }, { "code": "bn" }, { "code": "benglish", "name": "Benglish" }],
     "defaultToneMode": "casual",
     "theme": "dark",
     "groqApiKey": "gsk_...",
@@ -46,9 +46,9 @@ Export and import settings and notes from **Settings → Data** section.
 }
 ```
 
-Includes all fields from `settingsStore` except internal UI flags (`hasSeenAccessibilityModal`).
+Includes all fields from `settingsStore` except internal UI flags (`accessibilityExplained`).
 
-**Warning:** API keys are included in the export. Users should not share these files publicly.
+**Warning:** API keys are included in the export as plain text. Users should not share these files publicly.
 
 ### Notes (`swor-notes-YYYY-MM-DD.json`)
 
@@ -95,6 +95,7 @@ Note content is stored as plain text (supports markdown). Folder hierarchy is pr
 1. Open native file dialog (`.json` filter)
 2. Validate `_type: "swor-settings"` and `_version: 1`
 3. Apply all settings via `useSettingsStore.setState(data.settings)` (single batch update)
+   - `languages` is checked first: entries with an invalid or repeated code are dropped. If the file has no usable list (such as an older export), the current list stays and the file's default language is added to it
 4. Sync theme to `next-themes` (it manages its own state outside Zustand)
 5. All subscribed components re-render immediately
 
@@ -102,30 +103,24 @@ Note content is stored as plain text (supports markdown). Folder hierarchy is pr
 
 1. Open native file dialog (`.json` filter)
 2. Validate `_type: "swor-notes"` and `_version: 1`
-3. **Merge strategy** — compare by ID:
+3. **Merge** by ID:
    - New folders (ID not in existing) → added
    - New notes (ID not in existing) → added
    - Existing folders/notes → skipped (not overwritten)
-4. Reload `notesStore` — `loadFolders()` + `loadNoteCounts()` so UI updates without restart
+4. Reload `notesStore` with `loadFolders()` and `loadNoteCounts()`, so the UI updates without restart
 5. Show import count: "Imported X folders, Y notes"
 
 ---
 
 ## UI
 
-Located in `SettingsPage.tsx` → `DataSection` component.
+Located in `src/pages/settings/DataSection.tsx`.
 
-| Button | Icon | Action |
-|--------|------|--------|
-| Export settings | Download | Save dialog → `swor-settings-YYYY-MM-DD.json` |
-| Import settings | Upload | Open dialog → validate → apply |
-| Export notes | Download | Save dialog → `swor-notes-YYYY-MM-DD.json` |
-| Import notes | Upload | Open dialog → validate → merge |
+| Button | Action |
+|--------|--------|
+| Export settings | Save dialog → `swor-settings-YYYY-MM-DD.json` |
+| Import settings | Open dialog → validate → apply |
+| Export notes | Save dialog → `swor-notes-YYYY-MM-DD.json` |
+| Import notes | Open dialog → validate → merge |
 
-Status messages shown in an indigo banner for 3 seconds after each operation.
-
----
-
-## Future: Cloud Sync
-
-Planned for paid users — sync settings and notes to S3. The versioned JSON format (`_version: 1`) is designed to support this. Free users will continue using manual export/import.
+A successful operation shows a message for 3 seconds. A failure stays, in the error style, until the next attempt.

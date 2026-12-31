@@ -1,6 +1,6 @@
 # Notes Feature
 
-A built-in note-taking system with folder organization, rich text editing, and voice input.
+A built-in note-taking system with folder organization, a plain text editor and voice input.
 
 ---
 
@@ -8,9 +8,9 @@ A built-in note-taking system with folder organization, rich text editing, and v
 
 The Notes feature provides a three-panel layout:
 
-1. **Left panel** — Folder tree + notes list for the selected folder
-2. **Middle panel** (notes list) — Scrollable list of notes in the selected folder
-3. **Right panel** (editor) — Title + content editor with auto-save and voice input
+1. **Left panel**: Folder tree + notes list for the selected folder
+2. **Middle panel** (notes list): Scrollable list of notes in the selected folder
+3. **Right panel** (editor): Title + content editor with auto-save and voice input
 
 ---
 
@@ -44,7 +44,7 @@ interface Note {
 
 **Service:** `src/services/notesStorageService.ts`
 
-Uses a single `LazyStore` (`notes.json`) with `localStorage` fallback — same pattern as the rest of the app.
+Uses a single `LazyStore` (`notes.json`) with `localStorage` fallback, the same pattern as the rest of the app.
 
 | Key | Value |
 |-----|-------|
@@ -71,7 +71,7 @@ Key functions:
 
 Persisted keys (survive restart): `selectedFolderId`, `selectedNoteId`, `collapsedFolderIds`
 
-Non-persisted: `folders`, `notes`, `noteCounts`, `isLoading` — reloaded from storage on mount.
+Non-persisted: `folders`, `notes`, `noteCounts`, `isLoading`. They are reloaded from storage on mount.
 
 Key actions:
 
@@ -85,7 +85,7 @@ Key actions:
 | `setAllFoldersExpanded(expanded)` | Expand or collapse all folders at once |
 | `createFolder(name, parentId)` | Create folder under parent (or root if `null`) |
 | `renameFolder(id, name)` | Rename a folder |
-| `deleteFolder(id)` | Optimistic delete — removes from state immediately, then persists |
+| `deleteFolder(id)` | Optimistic delete: removes from state immediately, then persists |
 | `reorderFolders(folders)` | Bulk update for drag-and-drop reordering |
 | `createNote(folderId)` | Create "Untitled Note" and select it |
 | `updateNote(id, updates)` | Update title/content with new `updatedAt` |
@@ -99,14 +99,14 @@ Key actions:
 Folders support unlimited nesting via `parentId`. The tree is rendered recursively via the `FolderItem` component.
 
 Each folder row supports:
-- **Click** — select folder and load its notes
-- **Expand/collapse** — toggle subtree visibility (chevron button); state persisted across restarts via `collapsedFolderIds`
-- **Note count badge** — always visible (even when folder is not selected); loaded via `loadNoteCounts()` on mount and refreshed after note create/delete/move
-- **Context menu (`...`)** — Add subfolder / Rename / Delete
-- **Inline rename** — triggered from context menu, confirmed on Enter/blur
-- **Drag-and-drop** — reorder and re-nest (see below)
+- **Click**: select folder and load its notes
+- **Expand/collapse**: toggle subtree visibility (chevron button); state persisted across restarts via `collapsedFolderIds`
+- **Note count**: shown even when the folder is not selected; gives way to the menu button on hover; loaded via `loadNoteCounts()` on mount and refreshed after note create/delete/move
+- **Context menu (`...`)**: Add subfolder / Rename / Delete
+- **Inline rename**: triggered from context menu, confirmed on Enter/blur
+- **Drag-and-drop**: reorder and re-nest (see below)
 
-The **FOLDERS** header includes a global expand/collapse toggle button (chevron icon) that expands or collapses all folders at once.
+The **Folders** header includes a global expand/collapse toggle button (chevron icon) that expands or collapses all folders at once.
 
 ---
 
@@ -135,12 +135,11 @@ Dropping a folder into its own descendant is blocked (`isDescendant` check).
 
 ## Note Editor
 
-- **Title** — single-line input, auto-focuses on note creation
-- **Content** — `<textarea>` that grows with content
-- **Auto-save** — 400ms debounce after any title or content change
-- **STT engine badge** — shows the active STT engine (e.g. "GROQ STT") in the header
+- **Title**: single-line input, auto-focuses on note creation
+- **Content**: `<textarea>` that grows with content
+- **Auto-save**: 400ms debounce after any title or content change
 - **Last edited** timestamp shown in the header
-- **Bottom bar** — compact row with LanguageSelector, ToneSelector, ActionSelector, and mic button (same components as Recording page)
+- **Bottom bar**: active engine (hidden in narrow windows), then a compact row with LanguageSelector, ToneSelector, ActionSelector and mic button (same components as Recording page)
 
 ---
 
@@ -148,19 +147,19 @@ Dropping a folder into its own descendant is blocked (`isDescendant` check).
 
 The note editor's bottom bar includes a mic button powered by `useNoteRecording` hook (`src/hooks/useNoteRecording.ts`).
 
-This hook **reuses the same services** as the Recording page (`audioRecorderService`, `sttService`, `getSTTConfig`) — no duplicate recording logic.
+This hook **reuses the same services** as the Recording page (`audioRecorderService`, `sttService`, `getSTTConfig`), so there is no duplicate recording logic.
 
 **Two STT modes** (auto-selected based on settings):
 
-1. **Device STT** — Web Speech API (`SpeechRecognition`), real-time transcription
-2. **API STT** — `audioRecorderService` chunks → `sttService.transcribeChunk()` → in-order flush
+1. **Device STT**: Web Speech API (`SpeechRecognition`), the [fallback engine](00-recording-and-stt.md#device-stt-web-speech-api)
+2. **On-device and API STT**: `audioRecorderService` chunks → `sttService.transcribeChunk()` → in-order flush
 
 **Behavior:**
 - Appends transcript to existing note content (does not overwrite)
 - Mic button turns red while recording; click again to stop
 - Language/Tone/Actions selectors read from `useRecordingStore` (shared with Recording page)
-- Error messages and API key warnings shown inline above the bottom bar
-- Supports all configured STT providers (Groq, OpenAI, device, custom)
+- Error messages and setup warnings are shown inline above the bottom bar
+- Supports every STT provider: on-device, OpenAI, Groq and custom
 
 ---
 
@@ -168,8 +167,8 @@ This hook **reuses the same services** as the Recording page (`audioRecorderServ
 
 Right-click or the `...` button on a note row opens a context menu with:
 
-- **Move to folder** — submenu listing all available folders
-- **Delete** — triggers a confirmation modal before deleting
+- **Move to folder**: replaces the menu with the list of other folders
+- **Delete**: triggers a confirmation modal before deleting
 
 ---
 
@@ -179,4 +178,4 @@ Route: `/notes`
 
 Added to `AppLayout.tsx` nav bar between Record and History with a `FileText` icon.
 
-The page is wrapped in the standard `StoreHydration` gate — it waits for `notesStore` to finish hydrating before rendering.
+The page is wrapped in the standard `StoreHydration` gate, which waits for `notesStore` to finish hydrating before rendering.
