@@ -220,6 +220,32 @@ export function suggestPacks<T extends LocalPack>(
 }
 
 /**
+ * The on-device models Settings shows without asking for all of them. English comes first: the
+ * model in use for it or else the one to download, whatever the user's languages are. Then the
+ * other installed ones, then what the user's languages still need. Models the user just chose to
+ * download (`requestedIds`) are shown too.
+ */
+export function listPacks<T extends LocalPack & { id: string }>(
+  packs: readonly T[],
+  languages: readonly SavedLanguage[],
+  requestedIds: readonly string[]
+): T[] {
+  const installed = packs.filter((pack) => pack.installed);
+  const requested = packs.filter((pack) => requestedIds.includes(pack.id));
+  // Nothing else is needed for the languages these bring
+  const expected = packs.map((pack) =>
+    requested.includes(pack) ? { ...pack, installed: true } : pack
+  );
+  const suggested = suggestPacks(expected, AUTO, languages);
+  // In this order, so there is no second row for English that nothing needs
+  const english = [...installed, ...requested, ...suggested, ...suggestPacks(packs, "en", [])].find(
+    (pack) => pack.languages.includes("en")
+  );
+  const needed = packs.filter((pack) => suggested.includes(pack) || requested.includes(pack));
+  return [...new Set([...(english ? [english] : []), ...installed, ...needed])];
+}
+
+/**
  * What to expect from one engine for one language (or Auto-detect). Only the on-device engine can
  * say what it supports; for the others this claims nothing it can't know. `packs` is undefined
  * while the on-device models are unknown.

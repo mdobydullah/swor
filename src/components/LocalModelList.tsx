@@ -2,7 +2,7 @@ import { Download, Plus, RotateCcw, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { useLocalSttModels } from "../hooks/useLocalSttModels";
 import { formatMegabytes } from "../lib/formatters";
-import { AUTO, getLanguageLabel, hasLanguage, suggestPacks } from "../lib/languages";
+import { getLanguageLabel, hasLanguage, listPacks } from "../lib/languages";
 import {
   type LocalModel,
   type LocalModelDownloadProgress,
@@ -186,14 +186,8 @@ function ModelListBody({
     return <p className="px-3.5 py-3 text-body text-ink-3">No models available.</p>;
   }
 
-  // Installed first, then what the user's languages still need. The rest is behind "Show all".
-  const suggested = suggestPacks(models.data, AUTO, languages);
-  const listed = [
-    ...models.data.filter((model) => model.installed),
-    ...models.data.filter(
-      (model) => !model.installed && (suggested.includes(model) || requestedIds.includes(model.id))
-    ),
-  ];
+  // The rest is behind "Show all"
+  const listed = listPacks(models.data, languages, requestedIds);
   const languageCount = new Set(models.data.flatMap((model) => model.languages)).size;
 
   return (
