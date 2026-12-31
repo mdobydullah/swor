@@ -1,4 +1,4 @@
-// Always absolute — httpFetch routes via Rust (Tauri) or Vite proxy (browser dev).
+// Always absolute: httpFetch routes via Rust (Tauri) or Vite proxy (browser dev).
 export const OPENAI_API_URL = "https://api.openai.com/v1";
 export const GROQ_API_URL = "https://api.groq.com/openai/v1";
 

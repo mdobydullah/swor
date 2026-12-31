@@ -15,6 +15,16 @@ function isInTauri(): boolean {
 }
 
 /**
+ * Browser dev mode: rewrite the known API origins to Vite proxy paths (avoids CORS). Matches
+ * the whole origin, so a lookalike such as `https://api.groq.com.example` is left alone.
+ */
+export function toDevProxyUrl(url: string): string {
+  return url
+    .replace(/^https:\/\/api\.groq\.com\//, "/groq-api/")
+    .replace(/^https:\/\/api\.openai\.com\//, "/openai-api/");
+}
+
+/**
  * Platform-aware fetch: calls the Rust `http_post` command in Tauri (bypasses
  * browser CORS), falls back to native fetch in web-only / non-Tauri mode.
  */
@@ -42,11 +52,5 @@ export async function httpFetch(url: string, init: RequestInit): Promise<Respons
     }
   }
 
-  // Browser dev mode: rewrite absolute API URLs to Vite proxy paths (avoids CORS)
-  if (import.meta.env.DEV) {
-    url = url
-      .replace("https://api.groq.com", "/groq-api")
-      .replace("https://api.openai.com", "/openai-api");
-  }
-  return globalThis.fetch(url, init);
+  return globalThis.fetch(import.meta.env.DEV ? toDevProxyUrl(url) : url, init);
 }
