@@ -182,7 +182,7 @@ export const useSettingsStore = create<SettingsStore>()(
       languages: DEFAULT_LANGUAGES,
       defaultToneMode: DEFAULT_TONE_ID,
       tones: DEFAULT_TONES,
-      theme: "dark",
+      theme: "system",
       groqApiKey: "",
       openaiApiKey: "",
 

@@ -1,0 +1,43 @@
+# Changelog
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follow [Semantic Versioning](https://semver.org).
+
+## [1.0.0] - 2026-12-31
+
+First release, for Macs with Apple Silicon and macOS 13 or later.
+
+### Added
+
+**Dictation**
+
+- Quick record: a global shortcut records in any app and pastes the text where the cursor was or only copies it
+- Hold to talk and an optional shortcut that throws a recording away
+- A floating pill with a level meter, a timer and buttons to pause, stop and discard
+- Stop after silence, sensitivity, optional sounds and a choice of microphone
+
+**Transcription**
+
+- On-device transcription with TinyASR in 74 languages, offline after downloading a model
+- OpenAI, Groq and OpenAI-compatible endpoints with your own API key
+- A language list you choose yourself, Auto-detect and custom language codes
+- A dictionary of terms and replacements
+
+**Text**
+
+- AI cleanup with your own provider or a local Ollama
+- Your own actions, each with its own prompt, model and creativity
+- Eight editable tones and your own
+
+**Notes, history and settings**
+
+- Notes in folders with voice input
+- A searchable history with a limit you choose
+- Export and import of settings and notes, export of history as Markdown or JSON
+- Settings → Permissions, which shows what macOS lets Swor do
+- Light and dark themes
+
+### Known issues
+
+- Swor isn't notarized by Apple. See [Install](README.md#macos) for the extra step.
+- There is no automatic update. After an update macOS asks for the permissions again.
+- Recording into another app may not start reliably after Swor was minimized.

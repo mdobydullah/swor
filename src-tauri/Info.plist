@@ -4,8 +4,8 @@
 <plist version="1.0">
 <dict>
   <key>NSMicrophoneUsageDescription</key>
-  <string>Swor needs microphone access to record your voice for transcription.</string>
-  <key>NSSpeechRecognitionUsageDescription</key>
-  <string>Swor uses speech recognition to transcribe your voice.</string>
+  <string>Swor uses the microphone to record what you dictate.</string>
+  <key>NSAppleEventsUsageDescription</key>
+  <string>Swor asks System Events to press ⌘V so your dictation is pasted.</string>
 </dict>
 </plist>
