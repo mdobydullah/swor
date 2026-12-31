@@ -6,18 +6,30 @@ import { ENGINE_NAMES } from "./engines";
 type Feature = ApiTarget["feature"];
 
 /** Why a provider can't be used yet. */
-export type SetupProblem = "missing-key" | "missing-endpoint" | "invalid-endpoint";
+export type SetupProblem =
+  | "missing-key"
+  | "missing-endpoint"
+  | "invalid-endpoint"
+  /** Transcription only: cleanup works with Ollama. */
+  | "ollama-endpoint"
+  | "missing-model";
 
 declare const checked: unique symbol;
-/** An absolute http(s) URL without a trailing slash. Only `resolveProvider` makes one. */
+/** An absolute http(s) URL without a trailing slash. Only `resolveServer` makes one. */
 export type BaseUrl = string & { readonly [checked]: true };
 
 /** Where requests for the chosen provider go and the key that belongs there. */
-export interface ProviderConnection {
+export interface ProviderServer {
   provider: Provider;
   baseUrl: BaseUrl;
   /** Empty for a custom endpoint that needs none. */
   apiKey: string;
+}
+
+/** A server and the model to use there. */
+export interface ProviderConnection extends ProviderServer {
+  /** Never empty. */
+  model: string;
 }
 
 export type ProviderSetup =
@@ -35,26 +47,58 @@ function isHttpUrl(value: string): boolean {
   }
 }
 
+const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]", "0.0.0.0"]);
+
 /**
- * The only way to get a URL to send speech or text to. An incomplete setup is a problem to
- * report, never a reason to use another provider.
+ * True for Ollama's default port on this computer. A guess from the URL alone, so it is narrow on
+ * purpose: other ports and hosts may be real speech servers. An Ollama there answers with an
+ * error that is shown like any other.
  */
-export function resolveProvider(
+export function isLocalOllama(url: string): boolean {
+  if (!isHttpUrl(url)) return false;
+  const { hostname, port } = new URL(url);
+  return port === "11434" && LOOPBACK_HOSTS.has(hostname);
+}
+
+type ServerSetup =
+  | { ready: true; server: ProviderServer }
+  | { ready: false; problem: SetupProblem };
+
+/**
+ * The only place a base URL comes from. An incomplete setup is a problem to report, never a reason
+ * to use another provider. A custom endpoint is the exact base URL: nothing is added to it or
+ * taken away but trailing slashes.
+ */
+export function resolveServer(
   provider: Provider,
   apiKey: string,
   customEndpoint: string
-): ProviderSetup {
+): ServerSetup {
   const key = apiKey.trim();
   if (provider === "custom") {
     const endpoint = customEndpoint.trim();
     if (endpoint === "") return { ready: false, problem: "missing-endpoint" };
     if (!isHttpUrl(endpoint)) return { ready: false, problem: "invalid-endpoint" };
     const baseUrl = endpoint.replace(/\/+$/, "") as BaseUrl;
-    return { ready: true, connection: { provider, baseUrl, apiKey: key } };
+    return { ready: true, server: { provider, baseUrl, apiKey: key } };
   }
   if (key === "") return { ready: false, problem: "missing-key" };
   const baseUrl = (provider === "openai" ? OPENAI_API_URL : GROQ_API_URL) as BaseUrl;
-  return { ready: true, connection: { provider, baseUrl, apiKey: key } };
+  return { ready: true, server: { provider, baseUrl, apiKey: key } };
+}
+
+/** The only way to get what is needed to send speech or text: a server and a model. */
+export function resolveProvider(
+  provider: Provider,
+  apiKey: string,
+  customEndpoint: string,
+  selectedModel: string
+): ProviderSetup {
+  const setup = resolveServer(provider, apiKey, customEndpoint);
+  if (!setup.ready) return setup;
+  const model = selectedModel.trim();
+  if (model === "") return { ready: false, problem: "missing-model" };
+  return { ready: true, connection: { ...setup.server, model } };
 }
 
 /** Explain a setup problem anywhere in the app: what is missing and where to add it. */
@@ -71,6 +115,10 @@ export function describeSetupProblem(
       return `No ${feature} endpoint set. Add one in ${settings}.`;
     case "invalid-endpoint":
       return `The ${feature} endpoint isn't a full URL starting with http:// or https://. Fix it in ${settings}.`;
+    case "ollama-endpoint":
+      return `Ollama can't transcribe Swor's recordings. Choose another engine in ${settings}.`;
+    case "missing-model":
+      return `No ${feature} model set. Add one in ${settings}.`;
   }
 }
 
@@ -85,6 +133,9 @@ export function describeFieldProblem(
     "missing-key": `Add a key to ${purpose} with ${ENGINE_NAMES[provider]}.`,
     "missing-endpoint": `Add an endpoint URL to ${purpose}.`,
     "invalid-endpoint": "Enter a full URL starting with http:// or https://.",
+    "ollama-endpoint":
+      "Ollama can't transcribe Swor's recordings. Enter another endpoint or choose another engine.",
+    "missing-model": `Choose a model to ${purpose}.`,
   }[problem];
   return feature === "cleanup" ? `${fix} Until then, your text is kept as dictated.` : fix;
 }

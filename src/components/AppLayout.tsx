@@ -12,6 +12,7 @@ import {
 } from "../services/shortcutService";
 import { useSettingsModalStore } from "../stores/settingsModalStore";
 import { useSettingsStore } from "../stores/settingsStore";
+import { useShortcutStore } from "../stores/shortcutStore";
 import { AccessibilityDialog } from "./AccessibilityDialog";
 import { QuickRecordNotice } from "./QuickRecordNotice";
 import { ThemeToggle } from "./ThemeToggle";
@@ -61,16 +62,26 @@ export function AppLayout({ children }: AppLayoutProps) {
       if (await allowRecording()) await quickRecordRef.current.start();
     }
 
-    void registerDictationShortcut(shortcut, () => {
+    const { setProblem } = useShortcutStore.getState();
+    let isCurrent = true;
+    registerDictationShortcut(shortcut, () => {
       const { status, stop } = quickRecordRef.current;
       if (status === "recording") {
         void stop();
       } else if (status === "idle") {
         void startIfAllowed();
       }
-    });
+    }).then(
+      () => {
+        if (isCurrent) setProblem(null);
+      },
+      (err: unknown) => {
+        if (isCurrent) setProblem(err instanceof Error ? err.message : String(err));
+      }
+    );
 
     return () => {
+      isCurrent = false;
       void unregisterDictationShortcut(shortcut);
     };
   }, [dictationShortcut, allowRecording]);

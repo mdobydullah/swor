@@ -1,6 +1,6 @@
 import { CircleCheck } from "lucide-react";
 import type { AccessibilityPrompt } from "../hooks/useAccessibilityPrompt";
-import { shortcutToBadges } from "../services/shortcutService";
+import { shortcutToBadges } from "../lib/shortcut";
 import { useSettingsStore } from "../stores/settingsStore";
 import { Button } from "./ui/Button";
 import { Dialog } from "./ui/Dialog";

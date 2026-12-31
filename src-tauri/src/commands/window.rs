@@ -317,14 +317,6 @@ pub fn save_focus(app: AppHandle, from_float: bool, in_text_field: bool) -> bool
     }
 }
 
-/// Re-activate the app that save_focus chose.
-/// Call this BEFORE simulating paste so the target app regains focus.
-#[tauri::command]
-pub fn restore_focus() {
-    #[cfg(target_os = "macos")]
-    activate_app_pid(PREV_APP_PID.swap(0, Ordering::Relaxed));
-}
-
 /// Keep clicks on the float from activating Swor, which would take the keyboard away
 /// from the text field the user is dictating into. Call once at app setup.
 ///
@@ -608,17 +600,26 @@ pub fn hide_dock_icon(app: AppHandle) {
                     // in the tray and the global-shortcut JS callback dies, so
                     // Alt+D could never start a recording. NSFloatingWindowLevel = 3.
                     let _: () = msg_send![ns_win, setLevel: 3i64];
+                    // A minimized window counts as hidden: WebKit slows its page down.
+                    // Bring it back now that it can't be seen.
+                    let minimized: BOOL = msg_send![ns_win, isMiniaturized];
+                    if minimized == YES {
+                        let nil: *mut Object = std::ptr::null_mut();
+                        let _: () = msg_send![ns_win, deminiaturize: nil];
+                    }
                 }
             }
 
-            // Begin activity to prevent App Nap
-            let process_info: *mut Object = msg_send![class!(NSProcessInfo), processInfo];
-            let reason = objc_string("Background dictation active");
-            let options: u64 = 0x00FF_FFFF; // NSActivityUserInitiated
-            let token: *mut Object =
-                msg_send![process_info, beginActivityWithOptions:options reason:reason];
-            let _: () = msg_send![token, retain];
-            BG_ACTIVITY_TOKEN.store(token as usize, Ordering::Release);
+            // Begin activity to prevent App Nap, once until show_dock_icon ends it
+            if BG_ACTIVITY_TOKEN.load(Ordering::Acquire) == 0 {
+                let process_info: *mut Object = msg_send![class!(NSProcessInfo), processInfo];
+                let reason = objc_string("Background dictation active");
+                let options: u64 = 0x00FF_FFFF; // NSActivityUserInitiated
+                let token: *mut Object =
+                    msg_send![process_info, beginActivityWithOptions:options reason:reason];
+                let _: () = msg_send![token, retain];
+                BG_ACTIVITY_TOKEN.store(token as usize, Ordering::Release);
+            }
 
             let ns_app: *mut Object = msg_send![class!(NSApplication), sharedApplication];
             // NSApplicationActivationPolicyAccessory = 1

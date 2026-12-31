@@ -108,6 +108,8 @@ const PATTERNS = {
   retired: /model_decommissioned|decommissioned|has been (?:deprecated|retired)/i,
   noModel:
     /model_not_found|model_permission_blocked|\bmodel\b.{0,100}(?:not found|not exist|not available|not loaded)|no models? loaded|(?:not a valid|invalid|unknown) model\b|does not have access to model/i,
+  /** A key that may use models but not list them. */
+  missingScope: /missing scopes?|insufficient permissions/i,
   genericServerError:
     /^(?:internal server error|bad gateway|service unavailable|gateway time-?out|unknown error)$/i,
 };
@@ -182,12 +184,33 @@ export function describeApiError(status: number, body: string, target: ApiTarget
   return `${Who} couldn't handle the request (error ${status}). ${custom ? `Check the endpoint URL in ${settings}` : "Try again in a few minutes"}.`;
 }
 
-/** Explain a request that got no response at all: offline, DNS, timeout, server not running. */
+/** Explain why a server didn't list its models. That says little about whether dictation works. */
+export function describeModelListError(status: number, body: string, target: ApiTarget): string {
+  const { custom, Who, settings } = names(target);
+  const { message } = parseApiError(body);
+  if (status === 403 && message !== null && PATTERNS.missingScope.test(message)) {
+    return "Your API key isn't allowed to list models. It may still work for dictation.";
+  }
+  if (status === 404 || status === 405 || status === 501) {
+    return custom
+      ? `${Who} has no model list at this URL. If dictation doesn't work either, check the endpoint URL in ${settings}.`
+      : `${Who} didn't return its model list. Try again in a few minutes.`;
+  }
+  return describeApiError(status, body, target);
+}
+
+/** Explain a request that got no response at all: offline, DNS, server not running. */
 export function describeConnectionError(target: ApiTarget): string {
   const { custom, who, settings } = names(target);
   return custom
     ? `Couldn't reach ${who}. Check that it's running and that its URL is right in ${settings}.`
     : `Couldn't reach ${who}. Check your internet connection.`;
+}
+
+/** Explain a request that was given up because the server took too long. */
+export function describeTimeoutError(target: ApiTarget): string {
+  const { custom, Who } = names(target);
+  return `${Who} didn't respond in time. ${custom ? "Check that it's running properly, then try again" : "Try again in a few minutes"}.`;
 }
 
 /** Explain a successful response whose body isn't the expected JSON. */

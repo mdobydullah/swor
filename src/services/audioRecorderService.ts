@@ -18,27 +18,32 @@ const ROTATION_INTERVAL_MS = 30_000; // 30 s max chunk length
 /** Skip blobs too small to contain real speech (just headers, ~< 1 KB). */
 const MIN_CHUNK_BYTES = 1_000;
 
+/** A complete, standalone audio file. */
+export interface AudioChunk {
+  blob: Blob;
+  index: number;
+  /** Whether any of it was louder than silence. */
+  hasSound: boolean;
+}
+
 interface RecorderState {
   /** Tear everything down; calls onDone when the final chunk has been emitted. */
   stopAll: (onDone: () => void) => void;
   pause: () => void;
   resume: () => void;
-  readonly isPaused: boolean;
 }
 
 export interface RecordingOptions {
-  /** Called every ~100ms with the current RMS volume level, from 0 to 1. */
-  onVolumeLevel?: (level: number) => void;
+  /**
+   * Called every ~100ms with the volume level to show (0 to 1) and whether it counts as silence,
+   * which can't be told from the level.
+   */
+  onVolumeLevel?: (level: number, isSilent: boolean) => void;
   /** Aborting before the microphone is available rejects the start and releases it. */
   signal?: AbortSignal;
 }
 
 let state: RecorderState | null = null;
-
-/** True if the endpoint looks like a local Ollama instance. */
-export function isOllamaEndpoint(endpoint: string): boolean {
-  return endpoint.includes("localhost:11434") || endpoint.includes("127.0.0.1:11434");
-}
 
 function findMimeType(): string {
   const candidates = ["audio/webm;codecs=opus", "audio/mp4", "audio/webm"];
@@ -64,21 +69,11 @@ function releaseStream(stream: MediaStream): void {
 }
 
 /**
- * Ask for the microphone without keeping it, for engines that open it themselves. Rejects like
- * `startRecording` when access is denied.
- */
-export async function requestMicAccess(): Promise<void> {
-  releaseStream(await navigator.mediaDevices.getUserMedia({ audio: true }));
-}
-
-/**
  * Start recording from the microphone.
- * `onChunkReady` is called with a complete, standalone audio blob + index
- * each time a silence gap or the 30 s rotation boundary is reached.
- * Optional `options.onVolumeLevel` is called every ~100ms with RMS level (0 to 1).
+ * `onChunkReady` is called with a chunk each time a silence gap or the 30 s rotation boundary is reached.
  */
 export async function startRecording(
-  onChunkReady: (blob: Blob, index: number) => void,
+  onChunkReady: (chunk: AudioChunk) => void,
   options?: RecordingOptions
 ): Promise<void> {
   if (state !== null) await stopRecording();
@@ -95,7 +90,7 @@ export async function startRecording(
 
 function recordStream(
   stream: MediaStream,
-  onChunkReady: (blob: Blob, index: number) => void,
+  onChunkReady: (chunk: AudioChunk) => void,
   options?: RecordingOptions
 ): void {
   const mimeType = findMimeType();
@@ -120,7 +115,7 @@ function recordStream(
     blobs = [];
 
     if (blob.size >= MIN_CHUNK_BYTES) {
-      onChunkReady(blob, chunkIndex++);
+      onChunkReady({ blob, index: chunkIndex++, hasSound: hasActivityInSegment });
     }
 
     if (isStopping) {
@@ -188,9 +183,10 @@ function recordStream(
     const rms = Math.sqrt(sum / buffer.length);
 
     // Emit normalized volume level (0 to 1, scaled so typical speech ≈ 0.5)
-    options?.onVolumeLevel?.(Math.min(1, rms * 8));
+    const isSilent = rms < SILENCE_THRESHOLD;
+    options?.onVolumeLevel?.(Math.min(1, rms * 8), isSilent);
 
-    if (rms >= SILENCE_THRESHOLD) {
+    if (!isSilent) {
       // Audio detected
       silenceStartMs = null;
       hasActivityInSegment = true;
@@ -207,10 +203,6 @@ function recordStream(
   }, SILENCE_POLL_MS);
 
   state = {
-    get isPaused() {
-      return isPaused;
-    },
-
     pause() {
       if (isPaused || isStopping) return;
       isPaused = true;
@@ -280,9 +272,4 @@ export function pauseRecording(): void {
 /** Resume a paused recording session. */
 export function resumeRecording(): void {
   state?.resume();
-}
-
-/** Returns true if currently paused. */
-export function isRecordingPaused(): boolean {
-  return state?.isPaused ?? false;
 }

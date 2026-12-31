@@ -1,13 +1,12 @@
 import { useNavigate } from "@tanstack/react-router";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { getCustomName, getSpeechTag } from "../lib/languages";
-import { isOllamaEndpoint } from "../services/audioRecorderService";
+import { getCustomName } from "../lib/languages";
+import { getToneInUse } from "../lib/tones";
 import * as audioRecorderSvc from "../services/audioRecorderService";
 import { describeSTTProblem, getSTTConfig, transcribeChunk } from "../services/sttService";
 import type { STTConfig } from "../services/sttService";
 import { useRecordingStore } from "../stores/recordingStore";
 import { useSettingsStore } from "../stores/settingsStore";
-import type { TranscriptionProvider } from "../stores/settingsStore";
 import { useTranscriptStore } from "../stores/transcriptStore";
 import { useSTTReadiness } from "./useSTTReadiness";
 
@@ -16,37 +15,10 @@ export type ChunkStatus = {
   status: "pending" | "done" | "error";
 };
 
-export type STTEngineLabel = "device" | TranscriptionProvider | "ollama-device";
-
 /** Calls `listener` with the microphone level (0 to 1) every ~100 ms. Returns the unsubscribe. */
 export type SubscribeToLevel = (listener: (level: number) => void) => () => void;
 
 // ─── Module-level helpers ───
-
-export function getSpeechRecognitionCtor(): SpeechRecognitionConstructor | null {
-  return globalThis.window?.SpeechRecognition ?? globalThis.window?.webkitSpeechRecognition ?? null;
-}
-
-/** Stop for good: once detached, a late `onend` can't start it again. */
-export function endRecognition(recognition: SpeechRecognition): void {
-  recognition.onresult = null;
-  recognition.onerror = null;
-  recognition.onend = null;
-  recognition.abort();
-}
-
-export function deriveEngineLabel(
-  sttEngine: "auto" | "device" | "openai",
-  transcriptionProvider: TranscriptionProvider,
-  customEndpoint: string
-): STTEngineLabel {
-  if (sttEngine === "device") return "device";
-  if (transcriptionProvider === "local") return "local";
-  if (transcriptionProvider === "openai") return "openai";
-  if (transcriptionProvider === "groq") return "groq";
-  if (isOllamaEndpoint(customEndpoint)) return "ollama-device";
-  return "custom";
-}
 
 /** Updater: mark a chunk as done. */
 function markChunkDone(idx: number): (prev: ChunkStatus[]) => ChunkStatus[] {
@@ -62,33 +34,21 @@ function markChunkError(idx: number): (prev: ChunkStatus[]) => ChunkStatus[] {
 
 export function useRecording() {
   const { isRecording, language, toneMode, setIsRecording, setDuration } = useRecordingStore();
-  const {
-    startSession,
-    appendFinalText,
-    setTranscriptionFailure,
-    setInterimText,
-    clearInterim,
-    finalizeSession,
-    cancelSession,
-  } = useTranscriptStore();
+  const { startSession, appendFinalText, setTranscriptionFailure, finalizeSession, cancelSession } =
+    useTranscriptStore();
   const navigate = useNavigate();
 
-  // Web Speech API
-  const recognitionRef = useRef<SpeechRecognition | null>(null);
-  const shouldRecordRef = useRef(false);
-
-  // Shared
   /** The start still waiting for the microphone, if any. */
   const startRef = useRef<AbortController | null>(null);
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const durationRef = useRef(0);
   const sessionIdRef = useRef<string>("");
 
-  // API STT
   const chunkPromisesRef = useRef<Promise<void>[]>([]);
   const completedTextsRef = useRef<Map<number, string>>(new Map());
   const nextToAppendRef = useRef(0);
-  const isApiModeRef = useRef(false);
+  /** Whether this hook, not quick record, last started the shared recorder. */
+  const ownsRecorderRef = useRef(false);
 
   // Microphone level. Not state: it changes ten times a second.
   const levelListenersRef = useRef(new Set<(level: number) => void>());
@@ -107,12 +67,7 @@ export function useRecording() {
 
   // ─── Derived from settings (reactive) ───
 
-  const sttEngine = useSettingsStore((s) => s.sttEngine);
-  const transcriptionProvider = useSettingsStore((s) => s.transcriptionProvider);
-  const customEndpoint = useSettingsStore((s) => s.customTranscriptionEndpoint);
-  const { problem: setupProblem, isChecking, models } = useSTTReadiness(language);
-
-  const engineLabel = deriveEngineLabel(sttEngine, transcriptionProvider, customEndpoint);
+  const { engine, problem: setupProblem, isChecking, models } = useSTTReadiness(language);
 
   // ─── Timer ───
 
@@ -151,87 +106,17 @@ export function useRecording() {
     return { code: language, name: getCustomName(language, languages) };
   }
 
-  // ─── Device STT (Web Speech API) ───
+  function getSessionTone() {
+    return getToneInUse(toneMode, useSettingsStore.getState().tones);
+  }
 
-  function stopRecordingDevice() {
-    shouldRecordRef.current = false;
+  // ─── Record and transcribe ───
+
+  async function finishRecording() {
     isPausedRef.current = false;
     setIsPaused(false);
     setIsRecording(false);
     stopTimer();
-    clearInterim();
-
-    if (recognitionRef.current) {
-      endRecognition(recognitionRef.current);
-      recognitionRef.current = null;
-    }
-
-    finalizeSession(durationRef.current);
-    const id = sessionIdRef.current;
-    void navigate({ to: "/transcript/$id", params: { id } });
-  }
-
-  function startRecordingDevice() {
-    const SR = getSpeechRecognitionCtor();
-    if (!SR) {
-      setError("Your browser doesn't support voice recording. Please use Chrome or Edge.");
-      return;
-    }
-
-    const id = crypto.randomUUID();
-    sessionIdRef.current = id;
-    startSession(id, getSessionLanguage(), toneMode);
-    shouldRecordRef.current = true;
-    setIsRecording(true);
-    isApiModeRef.current = false;
-    startTimer();
-
-    const recognition = new SR();
-    recognition.continuous = true;
-    recognition.interimResults = true;
-    recognition.lang = getSpeechTag(language);
-
-    recognition.onresult = (event: SpeechRecognitionEvent) => {
-      let interim = "";
-      for (let i = event.resultIndex; i < event.results.length; i++) {
-        const result = event.results[i];
-        if (result.isFinal) {
-          appendFinalText(result[0].transcript);
-        } else {
-          interim += result[0].transcript;
-        }
-      }
-      setInterimText(interim);
-    };
-
-    recognition.onerror = (event: SpeechRecognitionErrorEvent) => {
-      if (event.error === "no-speech" || event.error === "aborted") return;
-      setError(`Speech recognition error: ${event.error}`);
-      stopRecordingDevice();
-    };
-
-    recognition.onend = () => {
-      if (shouldRecordRef.current) {
-        try {
-          recognition.start();
-        } catch {
-          // Already started or in the process of stopping: ignore
-        }
-      }
-    };
-
-    recognitionRef.current = recognition;
-    recognition.start();
-  }
-
-  // ─── API STT (OpenAI / Groq / Custom) ───
-
-  async function stopRecordingAPI() {
-    isPausedRef.current = false;
-    setIsPaused(false);
-    setIsRecording(false);
-    stopTimer();
-    clearInterim();
 
     // stopRecording() resolves after the final ondataavailable fires,
     // so all chunks have been emitted to onChunkReady before we continue.
@@ -248,7 +133,7 @@ export function useRecording() {
     void navigate({ to: "/transcript/$id", params: { id } });
   }
 
-  async function startRecordingAPI(config: STTConfig, signal: AbortSignal) {
+  async function startSessionRecording(config: STTConfig, signal: AbortSignal) {
     // Reset state for new session
     chunkPromisesRef.current = [];
     completedTextsRef.current = new Map();
@@ -257,21 +142,20 @@ export function useRecording() {
 
     const id = crypto.randomUUID();
     sessionIdRef.current = id;
-    startSession(id, getSessionLanguage(), toneMode);
+    startSession(id, getSessionLanguage(), getSessionTone());
     setIsRecording(true);
-    isApiModeRef.current = true;
+    ownsRecorderRef.current = true;
     startTimer();
 
-    async function processChunk(blob: Blob, index: number): Promise<void> {
+    async function processChunk(chunk: audioRecorderSvc.AudioChunk): Promise<void> {
+      const { index } = chunk;
       if (sessionIdRef.current !== id) return;
       setChunkStatuses((prev) => [...prev, { index, status: "pending" }]);
 
       let text = "";
       let failure: string | null = null;
       try {
-        text = await transcribeChunk(blob, config, index).catch(() =>
-          transcribeChunk(blob, config, index)
-        );
+        text = await transcribeChunk(chunk, config);
       } catch (err) {
         failure = err instanceof Error ? err.message : String(err);
       }
@@ -293,9 +177,8 @@ export function useRecording() {
 
     try {
       await audioRecorderSvc.startRecording(
-        (blob, index) => {
-          const promise = processChunk(blob, index);
-          chunkPromisesRef.current.push(promise);
+        (chunk) => {
+          chunkPromisesRef.current.push(processChunk(chunk));
         },
         {
           signal,
@@ -328,24 +211,22 @@ export function useRecording() {
     if (startRef.current !== null) {
       // Nothing was recorded yet, so there is no transcript to open
       cancelRecording();
-    } else if (isApiModeRef.current) {
-      void stopRecordingAPI();
     } else {
-      stopRecordingDevice();
+      void finishRecording();
     }
   }
 
   // ─── Pause / Resume ───
 
   function pauseRecording() {
-    if (!isRecording || isPausedRef.current || !isApiModeRef.current) return;
+    if (!isRecording || isPausedRef.current) return;
     isPausedRef.current = true;
     setIsPaused(true);
     audioRecorderSvc.pauseRecording();
   }
 
   function resumeRecording() {
-    if (!isRecording || !isPausedRef.current || !isApiModeRef.current) return;
+    if (!isRecording || !isPausedRef.current) return;
     isPausedRef.current = false;
     setIsPaused(false);
     audioRecorderSvc.resumeRecording();
@@ -357,19 +238,10 @@ export function useRecording() {
     abortStart();
     isPausedRef.current = false;
     setIsPaused(false);
-    if (isApiModeRef.current) {
-      void audioRecorderSvc.stopRecording();
-    } else {
-      shouldRecordRef.current = false;
-      if (recognitionRef.current) {
-        endRecognition(recognitionRef.current);
-        recognitionRef.current = null;
-      }
-    }
+    void audioRecorderSvc.stopRecording();
     setIsRecording(false);
     stopTimer();
     setDuration(0);
-    clearInterim();
     setChunkStatuses([]);
     if (sessionIdRef.current) {
       cancelSession(sessionIdRef.current);
@@ -395,21 +267,7 @@ export function useRecording() {
     // The problem is on screen already
     if (describeSTTProblem(config, models) !== null) return;
 
-    if (config.provider === "device") {
-      // Permission check for Web Speech API path
-      try {
-        await audioRecorderSvc.requestMicAccess();
-      } catch {
-        if (signal.aborted) return;
-        setError(
-          "Microphone access denied. On macOS open System Settings → Privacy & Security → Microphone and allow this app."
-        );
-        return;
-      }
-      if (!signal.aborted) startRecordingDevice();
-    } else {
-      await startRecordingAPI(config, signal);
-    }
+    await startSessionRecording(config, signal);
   }
 
   function toggleRecording() {
@@ -430,20 +288,13 @@ export function useRecording() {
     return () => {
       startRef.current?.abort();
       startRef.current = null;
-      shouldRecordRef.current = false;
       // Lives in a store, so it would outlast the recording
       setIsRecording(false);
-      if (recognitionRef.current) {
-        endRecognition(recognitionRef.current);
-        recognitionRef.current = null;
-      }
       if (timerRef.current !== null) {
         clearInterval(timerRef.current);
         timerRef.current = null;
       }
-      if (isApiModeRef.current) {
-        void audioRecorderSvc.stopRecording();
-      }
+      if (ownsRecorderRef.current) void audioRecorderSvc.stopRecording();
     };
   }, [setIsRecording]);
 
@@ -457,7 +308,7 @@ export function useRecording() {
     isPaused,
     chunkStatuses,
     subscribeToLevel,
-    sttEngine: engineLabel,
+    engine,
     setupProblem,
     localModels: models,
   };

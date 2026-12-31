@@ -4,11 +4,16 @@ import {
   describeApiError,
   describeConnectionError,
   describeEmptyReply,
+  describeTimeoutError,
   describeUnreadableReply,
 } from "../lib/apiError";
-import { DEFAULT_CLEANUP_PROMPT, MIN_WORDS_FOR_CLEANUP } from "../lib/constants";
+import {
+  CLEANUP_TIMEOUT_MS,
+  DEFAULT_CLEANUP_PROMPT,
+  MIN_WORDS_FOR_CLEANUP,
+} from "../lib/constants";
 import { countWords } from "../lib/formatters";
-import { httpFetch } from "../lib/http";
+import { RequestTimeoutError, httpPost } from "../lib/http";
 import { type SavedLanguage, describeLanguageForPrompt } from "../lib/languages";
 import {
   type ProviderConnection,
@@ -16,8 +21,9 @@ import {
   describeSetupProblem,
   resolveProvider,
 } from "../lib/providerSetup";
-import type { Provider } from "../stores/settingsStore";
-import type { ToneMode } from "../types/tone";
+import { describeToneForPrompt } from "../lib/tones";
+import type { HostedProvider, Provider } from "../stores/settingsStore";
+import type { Tone } from "../types/tone";
 
 const LLMResponseSchema = z.object({
   choices: z.array(
@@ -32,7 +38,7 @@ const LLMResponseSchema = z.object({
 /** Settings that decide where cleanup requests go. */
 interface IntelligenceSettings {
   intelligenceProvider: Provider;
-  intelligenceModel: string;
+  intelligenceModels: Record<HostedProvider, string>;
   openaiApiKey: string;
   groqApiKey: string;
   customIntelligenceEndpoint: string;
@@ -40,12 +46,8 @@ interface IntelligenceSettings {
   customIntelligenceModel: string;
 }
 
-export interface IntelligenceConfig extends ProviderConnection {
-  model: string;
-}
-
 export type IntelligenceSetup =
-  | { ready: true; config: IntelligenceConfig }
+  | { ready: true; config: ProviderConnection }
   /** `reason` is written for the user. */
   | { ready: false; problem: SetupProblem; reason: string };
 
@@ -54,42 +56,49 @@ export type IntelligenceSetup =
  * can't, keep the text as it is: there is no other provider to fall back to.
  */
 export function resolveIntelligence(settings: IntelligenceSettings): IntelligenceSetup {
-  const { intelligenceProvider: provider, intelligenceModel } = settings;
+  const { intelligenceProvider: provider } = settings;
   const apiKey = {
     openai: settings.openaiApiKey,
     groq: settings.groqApiKey,
     custom: settings.customIntelligenceApiKey,
   }[provider];
 
-  const setup = resolveProvider(provider, apiKey, settings.customIntelligenceEndpoint);
+  const model =
+    provider === "custom"
+      ? settings.customIntelligenceModel
+      : settings.intelligenceModels[provider];
+
+  const setup = resolveProvider(provider, apiKey, settings.customIntelligenceEndpoint, model);
   if (!setup.ready) {
     const { problem } = setup;
     return { ready: false, problem, reason: describeSetupProblem(problem, provider, "cleanup") };
   }
-  const model =
-    provider === "custom"
-      ? settings.customIntelligenceModel || intelligenceModel
-      : intelligenceModel;
-  return { ready: true, config: { ...setup.connection, model } };
+  return { ready: true, config: setup.connection };
+}
+
+/**
+ * Fill in the placeholders of a prompt, every time they occur. In one pass and with a function, so
+ * braces or "$&" in what the user wrote are sent as they are.
+ */
+function fillPrompt(template: string, tone: Tone, language: SavedLanguage): string {
+  return template.replace(/\{(toneMode|language)\}/g, (_, placeholder: string) =>
+    placeholder === "toneMode" ? describeToneForPrompt(tone) : describeLanguageForPrompt(language)
+  );
 }
 
 /** Clean up dictated text. Rejects with an Error whose message is written for the user. */
 export async function cleanText(
   rawText: string,
-  toneMode: ToneMode,
+  tone: Tone,
   language: SavedLanguage,
-  { provider, baseUrl, apiKey, model }: IntelligenceConfig,
+  { provider, baseUrl, apiKey, model }: ProviderConnection,
   systemPromptOverride?: string
 ): Promise<string> {
   if (countWords(rawText) < MIN_WORDS_FOR_CLEANUP) {
     return rawText;
   }
 
-  const template = systemPromptOverride ?? DEFAULT_CLEANUP_PROMPT;
-  // Functions, because "$&" in the name of a custom language would mean something in a string
-  const systemPrompt = template
-    .replace("{toneMode}", () => toneMode)
-    .replace("{language}", () => describeLanguageForPrompt(language));
+  const systemPrompt = fillPrompt(systemPromptOverride ?? DEFAULT_CLEANUP_PROMPT, tone, language);
 
   const target: ApiTarget = {
     provider,
@@ -101,24 +110,29 @@ export async function cleanText(
   let response: Response;
   let body: string;
   try {
-    response = await httpFetch(`${baseUrl}/chat/completions`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        ...(apiKey && { Authorization: `Bearer ${apiKey}` }),
+    response = await httpPost(
+      `${baseUrl}/chat/completions`,
+      {
+        headers: {
+          "Content-Type": "application/json",
+          ...(apiKey && { Authorization: `Bearer ${apiKey}` }),
+        },
+        body: JSON.stringify({
+          model,
+          messages: [
+            { role: "system", content: systemPrompt },
+            { role: "user", content: rawText },
+          ],
+          temperature: 0.3,
+        }),
       },
-      body: JSON.stringify({
-        model,
-        messages: [
-          { role: "system", content: systemPrompt },
-          { role: "user", content: rawText },
-        ],
-        temperature: 0.3,
-      }),
-    });
+      CLEANUP_TIMEOUT_MS
+    );
     body = await response.text();
-  } catch {
-    throw new Error(describeConnectionError(target));
+  } catch (err) {
+    const describe =
+      err instanceof RequestTimeoutError ? describeTimeoutError : describeConnectionError;
+    throw new Error(describe(target));
   }
 
   if (!response.ok) {

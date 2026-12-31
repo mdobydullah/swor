@@ -1,5 +1,11 @@
-import { type ApiTarget, describeApiError, describeConnectionError } from "../lib/apiError";
-import { toDevProxyUrl } from "../lib/http";
+import {
+  type ApiTarget,
+  describeApiError,
+  describeConnectionError,
+  describeTimeoutError,
+} from "../lib/apiError";
+import { CONNECT_TIMEOUT_MS, TRANSCRIPTION_TIMEOUT_MS } from "../lib/constants";
+import { RequestTimeoutError, toDevProxyUrl, withTimeout } from "../lib/http";
 import {
   type LocalPack,
   type STTProblem,
@@ -9,39 +15,41 @@ import {
 } from "../lib/languages";
 import {
   type ProviderConnection,
+  type ProviderSetup,
   type SetupProblem,
   describeSetupProblem,
+  isLocalOllama,
   resolveProvider,
 } from "../lib/providerSetup";
-import type { TranscriptionProvider } from "../stores/settingsStore";
-import { isOllamaEndpoint } from "./audioRecorderService";
+import { isWhisperHallucination } from "../lib/whisperHallucinations";
+import type { HostedProvider, Provider, TranscriptionProvider } from "../stores/settingsStore";
+import type { AudioChunk } from "./audioRecorderService";
 import { checkLocalSttReady, listLocalModels, transcribeLocal } from "./localSttService";
 
 /** True when running inside a Tauri webview. */
 export function isInTauri(): boolean {
   const w = globalThis.window as unknown as Record<string, unknown> | undefined;
   if (!w) return false;
-  return w["__TAURI_INTERNALS__"] !== undefined || w["__TAURI__"] !== undefined;
+  return w.__TAURI_INTERNALS__ !== undefined || w.__TAURI__ !== undefined;
 }
 
 export interface STTConfig {
-  provider: "device" | TranscriptionProvider;
-  apiKey?: string;
-  model?: string;
-  endpoint?: string;
+  provider: TranscriptionProvider;
+  /** Empty for on-device, like the endpoint and the model. */
+  apiKey: string;
+  model: string;
+  /** Only used by a custom provider. */
+  endpoint: string;
   /** A language code or "auto". */
   language: string;
   /** The user's languages: what on-device "auto" chooses from. */
   languages: readonly SavedLanguage[];
-  /** True when Ollama was set as custom provider: falls back to device STT. */
-  ollamaFallback?: boolean;
 }
 
 /** Minimal settings shape needed to build an STTConfig. */
 interface STTSettings {
-  sttEngine: "auto" | "device" | "openai";
   transcriptionProvider: TranscriptionProvider;
-  transcriptionModel: string;
+  transcriptionModels: Record<HostedProvider, string>;
   openaiApiKey: string;
   groqApiKey: string;
   customTranscriptionEndpoint: string;
@@ -50,63 +58,40 @@ interface STTSettings {
   languages: readonly SavedLanguage[];
 }
 
-/**
- * Build an STTConfig from persisted settings + the current recording language.
- * If the custom endpoint is an Ollama instance, returns a device config with
- * `ollamaFallback: true` (Ollama doesn't expose a /audio/transcriptions API).
- */
+/** Build an STTConfig from persisted settings + the current recording language. */
 export function getSTTConfig(settings: STTSettings, language: string): STTConfig {
-  const { languages } = settings;
-  if (settings.sttEngine === "device") {
-    return { provider: "device", language, languages };
+  const { transcriptionProvider: provider, transcriptionModels, languages } = settings;
+  const common = { provider, endpoint: "", language, languages };
+  switch (provider) {
+    case "local":
+      return { ...common, apiKey: "", model: "" };
+    case "openai":
+      return { ...common, apiKey: settings.openaiApiKey, model: transcriptionModels.openai };
+    case "groq":
+      return { ...common, apiKey: settings.groqApiKey, model: transcriptionModels.groq };
+    case "custom":
+      return {
+        ...common,
+        apiKey: settings.customTranscriptionApiKey,
+        model: settings.customTranscriptionModel,
+        endpoint: settings.customTranscriptionEndpoint,
+      };
   }
+}
 
-  const { transcriptionProvider } = settings;
-
-  if (transcriptionProvider === "local") {
-    return { provider: "local", language, languages };
+/** Where audio goes with this config or why it can't go anywhere. */
+function resolveTranscription(provider: Provider, config: STTConfig): ProviderSetup {
+  // Ollama's transcription API reads WAV and MP3. Swor records WebM or MP4.
+  if (provider === "custom" && isLocalOllama(config.endpoint.trim())) {
+    return { ready: false, problem: "ollama-endpoint" };
   }
-
-  if (transcriptionProvider === "openai") {
-    return {
-      provider: "openai",
-      apiKey: settings.openaiApiKey,
-      model: settings.transcriptionModel,
-      language,
-      languages,
-    };
-  }
-
-  if (transcriptionProvider === "groq") {
-    return {
-      provider: "groq",
-      apiKey: settings.groqApiKey,
-      model: settings.transcriptionModel,
-      language,
-      languages,
-    };
-  }
-
-  // custom
-  const endpoint = settings.customTranscriptionEndpoint;
-  if (isOllamaEndpoint(endpoint)) {
-    return { provider: "device", language, languages, ollamaFallback: true };
-  }
-
-  return {
-    provider: "custom",
-    apiKey: settings.customTranscriptionApiKey || undefined,
-    model: settings.customTranscriptionModel || "whisper",
-    endpoint,
-    language,
-    languages,
-  };
+  return resolveProvider(provider, config.apiKey, config.endpoint, config.model);
 }
 
 /** What keeps this config from transcribing, as far as the settings alone can tell. */
 export function findSTTProblem(config: STTConfig): SetupProblem | null {
-  if (config.provider === "device" || config.provider === "local") return null;
-  const setup = resolveProvider(config.provider, config.apiKey ?? "", config.endpoint ?? "");
+  if (config.provider === "local") return null;
+  const setup = resolveTranscription(config.provider, config);
   return setup.ready ? null : setup.problem;
 }
 
@@ -120,7 +105,7 @@ export function describeSTTProblem(
   packs?: readonly LocalPack[]
 ): STTProblem | null {
   const problem = findSTTProblem(config);
-  if (problem !== null && config.provider !== "device" && config.provider !== "local") {
+  if (problem !== null && config.provider !== "local") {
     return {
       title: "Transcription isn't set up",
       message: describeSetupProblem(problem, config.provider, "transcription"),
@@ -144,29 +129,24 @@ function assertNoProblem(problem: STTProblem | null): void {
  * wrong key or an unreachable server still only shows up when transcribing.
  */
 export async function checkBackgroundSTTReady(config: STTConfig): Promise<void> {
-  switch (config.provider) {
-    case "device":
-      throw new Error(
-        config.ollamaFallback
-          ? "Ollama can't transcribe audio. For quick record, choose another provider in Settings → Transcription."
-          : "Quick record can't use browser speech recognition. Choose On-device, OpenAI, Groq or Custom in Settings → Transcription."
-      );
-    case "local":
-      assertNoProblem(describeSTTProblem(config, await listLocalModels()));
-      return checkLocalSttReady(config.language, getCandidates(config));
-    default:
-      assertNoProblem(describeSTTProblem(config));
+  if (config.provider !== "local") {
+    assertNoProblem(describeSTTProblem(config));
+    return;
   }
+  assertNoProblem(describeSTTProblem(config, await listLocalModels()));
+  await checkLocalSttReady(config.language, getCandidates(config));
 }
 
-/** HTTP 429. `transcribeChunk` retries once, then reports `reason`. */
-class RateLimitError extends Error {
-  constructor(readonly reason: string) {
-    super("RATE_LIMIT");
-  }
-}
+/** A failure that may be gone on the next try: no connection, a timeout, a limit or a server error. */
+class RetryableError extends Error {}
 
-type SimpleFetch = (url: string, init: RequestInit) => Promise<Response>;
+const RETRY_DELAY_MS = 2_000;
+
+/** `connectTimeout` is an option of the Tauri plugin. Browsers ignore it. */
+type SimpleFetch = (
+  url: string,
+  init: RequestInit & { connectTimeout?: number }
+) => Promise<Response>;
 
 async function getTransportFetch(): Promise<SimpleFetch> {
   if (isInTauri()) {
@@ -183,8 +163,7 @@ async function getTransportFetch(): Promise<SimpleFetch> {
 
 async function doTranscribe(
   chunk: Blob,
-  { provider, baseUrl, apiKey }: ProviderConnection,
-  model: string,
+  { provider, baseUrl, apiKey, model }: ProviderConnection,
   language: string
 ): Promise<string> {
   const target: ApiTarget = { provider, model, feature: "transcription", secrets: [apiKey] };
@@ -203,90 +182,61 @@ async function doTranscribe(
   formData.append("response_format", "text");
 
   const headers: Record<string, string> = {};
-  if (apiKey) headers["Authorization"] = `Bearer ${apiKey}`;
+  if (apiKey) headers.Authorization = `Bearer ${apiKey}`;
 
-  // A custom endpoint may or may not include the /v1
-  let url = `${baseUrl.replace(/\/v1$/, "")}/v1/audio/transcriptions`;
+  let url = `${baseUrl}/audio/transcriptions`;
   if (!isInTauri() && import.meta.env.DEV) url = toDevProxyUrl(url);
 
-  let response: Response;
+  let ok: boolean;
+  let status: number;
+  let body: string;
   try {
     const fetchFn = await getTransportFetch();
-    response = await fetchFn(url, { method: "POST", headers, body: formData });
-  } catch {
-    throw new Error(describeConnectionError(target));
+    ({ ok, status, body } = await withTimeout(TRANSCRIPTION_TIMEOUT_MS, async (signal) => {
+      const response = await fetchFn(url, {
+        method: "POST",
+        headers,
+        body: formData,
+        signal,
+        connectTimeout: CONNECT_TIMEOUT_MS,
+      });
+      return { ok: response.ok, status: response.status, body: await response.text() };
+    }));
+  } catch (err) {
+    const describe =
+      err instanceof RequestTimeoutError ? describeTimeoutError : describeConnectionError;
+    throw new RetryableError(describe(target));
   }
 
-  if (!response.ok) {
-    const reason = describeApiError(response.status, await response.text().catch(() => ""), target);
-    if (response.status === 429) throw new RateLimitError(reason);
-    throw new Error(reason);
-  }
-
-  const text = await response.text();
-  return removeWhisperHallucinations(text.trim());
-}
-
-// Whisper hallucinates these phrases on short or silent clips, so strip them.
-const WHISPER_HALLUCINATIONS = [
-  /^thank you\.?$/i,
-  /^thanks for watching\.?$/i,
-  /^thank you for watching\.?$/i,
-  /^thank you for listening\.?$/i,
-  /^please subscribe\.?$/i,
-  /^like and subscribe\.?$/i,
-  /^ধন্যবাদ।?\s*$/,
-  /^see you next time\.?\s*$/i,
-];
-
-function removeWhisperHallucinations(text: string): string {
-  let result = text;
-  for (const pattern of WHISPER_HALLUCINATIONS) {
-    result = result.replace(pattern, "").trim();
-  }
-  return result;
+  if (ok) return body.trim();
+  const reason = describeApiError(status, body, target);
+  throw status === 429 || status >= 500 ? new RetryableError(reason) : new Error(reason);
 }
 
 /**
  * Transcribe a single audio chunk.
- * - Returns "" immediately if provider is "device" (device STT handles its own stream).
- * - Runs in the Rust backend if provider is "local" (no API key, endpoint or rate limit).
+ * - Runs in the Rust backend if provider is "local" (no API key, endpoint or retry).
  * - Throws without sending anything if the provider is not set up.
- * - Retries once after 2 s on HTTP 429 rate-limit.
- * - Throws a descriptive Error on all other failures.
+ * - Retries once after 2 s if that can help. This is the only place that retries.
+ * - Throws an Error with a user-facing message on failure.
  */
-export async function transcribeChunk(
-  chunk: Blob,
-  config: STTConfig,
-  _chunkIndex: number
-): Promise<string> {
-  if (config.provider === "device") return "";
-  if (config.provider === "local") {
-    return transcribeLocal(chunk, config.language, getCandidates(config));
-  }
+export async function transcribeChunk(chunk: AudioChunk, config: STTConfig): Promise<string> {
+  const { provider, language } = config;
+  if (provider === "local") return transcribeLocal(chunk.blob, language, getCandidates(config));
 
-  const setup = resolveProvider(config.provider, config.apiKey ?? "", config.endpoint ?? "");
+  const setup = resolveTranscription(provider, config);
   if (!setup.ready) {
-    throw new Error(describeSetupProblem(setup.problem, config.provider, "transcription"));
+    throw new Error(describeSetupProblem(setup.problem, provider, "transcription"));
   }
   const { connection } = setup;
-  const model =
-    config.model ??
-    (config.provider === "openai" ? "gpt-4o-mini-transcribe" : "whisper-large-v3-turbo");
 
-  try {
-    return await doTranscribe(chunk, connection, model, config.language);
-  } catch (err) {
-    if (err instanceof RateLimitError) {
-      // Wait 2 s, then retry once
-      await new Promise<void>((resolve) => setTimeout(resolve, 2_000));
-      try {
-        return await doTranscribe(chunk, connection, model, config.language);
-      } catch (retryErr) {
-        if (retryErr instanceof RateLimitError) throw new Error(retryErr.reason);
-        throw retryErr;
-      }
-    }
-    throw err;
-  }
+  const text = await doTranscribe(chunk.blob, connection, language).catch(async (err: unknown) => {
+    if (!(err instanceof RetryableError)) throw err;
+    await new Promise<void>((resolve) => setTimeout(resolve, RETRY_DELAY_MS));
+    return doTranscribe(chunk.blob, connection, language);
+  });
+
+  const isInvented =
+    !chunk.hasSound && /whisper/i.test(connection.model) && isWhisperHallucination(text, language);
+  return isInvented ? "" : text;
 }

@@ -1,18 +1,6 @@
 use serde::Serialize;
 use tauri::command;
 
-#[command]
-pub async fn request_mic_permission() -> Result<bool, String> {
-    // Placeholder: OS-level mic permission request
-    Ok(true)
-}
-
-#[command]
-pub async fn check_mic_permission() -> Result<bool, String> {
-    // Placeholder: check current mic permission status
-    Ok(true)
-}
-
 /// Whether Swor may send keystrokes to other apps and the name of the System
 /// Settings pane (under Privacy & Security) that controls it.
 #[derive(Serialize)]

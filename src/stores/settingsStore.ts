@@ -1,13 +1,20 @@
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
 import { DEFAULT_CLEANUP_PROMPT } from "../lib/constants";
+import { DEFAULT_INTELLIGENCE_MODELS, DEFAULT_TRANSCRIPTION_MODELS } from "../lib/fallbackModels";
 import { DEFAULT_LANGUAGES, LEGACY_LANGUAGES, type SavedLanguage } from "../lib/languages";
+import { isRecord, migrateSettings } from "../lib/settingsMigration";
+import { DEFAULT_SHORTCUT } from "../lib/shortcut";
 import { createTauriStorage } from "../lib/tauriStorage";
+import { DEFAULT_TONES, DEFAULT_TONE_ID, LEGACY_TONE_ID } from "../lib/tones";
 import { isInTauri } from "../services/sttService";
 import type { AIAction } from "../types/aiAction";
-import type { ToneMode } from "../types/tone";
+import type { Tone } from "../types/tone";
 
-export type Provider = "openai" | "groq" | "custom";
+/** Providers with a fixed address. Each keeps its own model choice. */
+export type HostedProvider = "openai" | "groq";
+
+export type Provider = HostedProvider | "custom";
 
 /** Transcription can also run on this device; the LLM ("intelligence") provider cannot. */
 export type TranscriptionProvider = Provider | "local";
@@ -26,21 +33,22 @@ const DEFAULT_AI_ACTIONS: AIAction[] = [
 /** The default before On-device. Still the default where that can't run. */
 const LEGACY_TRANSCRIPTION_PROVIDER: TranscriptionProvider = "groq";
 
-interface SettingsStore {
+export interface Settings {
   defaultLanguage: string;
   /** The languages the user dictates in, in their order. Never empty. */
   languages: SavedLanguage[];
-  defaultToneMode: ToneMode;
-  sttEngine: "auto" | "device" | "openai";
+  /** The id of a tone, which may be off or deleted. Use it through `getToneInUse`. */
+  defaultToneMode: string;
+  /** The writing styles to choose from, in the user's order. All of them may be off. */
+  tones: Tone[];
   theme: "dark" | "light" | "system";
   groqApiKey: string;
-  groqModel: string;
   openaiApiKey: string;
 
   transcriptionProvider: TranscriptionProvider;
-  transcriptionModel: string;
+  transcriptionModels: Record<HostedProvider, string>;
   intelligenceProvider: Provider;
-  intelligenceModel: string;
+  intelligenceModels: Record<HostedProvider, string>;
   aiActions: AIAction[];
 
   customTranscriptionEndpoint: string;
@@ -64,19 +72,20 @@ interface SettingsStore {
   launchAtLogin: boolean;
   runInBackground: boolean;
   keepInClipboard: boolean;
+}
 
+interface SettingsStore extends Settings {
   setDefaultLanguage: (lang: string) => void;
   setLanguages: (languages: SavedLanguage[]) => void;
-  setDefaultToneMode: (tone: ToneMode) => void;
-  setSttEngine: (engine: "auto" | "device" | "openai") => void;
+  setDefaultToneMode: (id: string) => void;
+  setTones: (tones: Tone[]) => void;
   setTheme: (theme: "dark" | "light" | "system") => void;
   setGroqApiKey: (key: string) => void;
-  setGroqModel: (model: string) => void;
   setOpenaiApiKey: (key: string) => void;
   setTranscriptionProvider: (provider: TranscriptionProvider) => void;
-  setTranscriptionModel: (model: string) => void;
+  setTranscriptionModel: (provider: HostedProvider, model: string) => void;
   setIntelligenceProvider: (provider: Provider) => void;
-  setIntelligenceModel: (model: string) => void;
+  setIntelligenceModel: (provider: HostedProvider, model: string) => void;
   setAiActions: (actions: AIAction[]) => void;
   setCustomTranscriptionEndpoint: (v: string) => void;
   setCustomTranscriptionApiKey: (v: string) => void;
@@ -96,23 +105,48 @@ interface SettingsStore {
   setKeepInClipboard: (enabled: boolean) => void;
 }
 
+/**
+ * Settings saved before a field existed mean its old default, not the new one. Only settings that
+ * still exist are taken over, so the next save leaves removed ones behind.
+ */
+function mergeSaved(persisted: unknown, current: SettingsStore): SettingsStore {
+  if (!isRecord(persisted)) return current;
+  const base: SettingsStore = {
+    ...current,
+    transcriptionProvider: LEGACY_TRANSCRIPTION_PROVIDER,
+    languages: LEGACY_LANGUAGES,
+    defaultToneMode: LEGACY_TONE_ID,
+  };
+  const { transcriptionProvider, ...saved } = migrateSettings(persisted, base);
+  const known = Object.entries(saved).filter(
+    ([key]) => key in current && typeof current[key as keyof SettingsStore] !== "function"
+  );
+  const merged: SettingsStore = { ...base, ...(Object.fromEntries(known) as Partial<Settings>) };
+  return isTranscriptionProvider(transcriptionProvider)
+    ? { ...merged, transcriptionProvider }
+    : merged;
+}
+
+function isTranscriptionProvider(value: unknown): value is TranscriptionProvider {
+  return value === "local" || value === "openai" || value === "groq" || value === "custom";
+}
+
 export const useSettingsStore = create<SettingsStore>()(
   persist(
     (set) => ({
       defaultLanguage: "auto",
       languages: DEFAULT_LANGUAGES,
-      defaultToneMode: "casual",
-      sttEngine: "auto",
+      defaultToneMode: DEFAULT_TONE_ID,
+      tones: DEFAULT_TONES,
       theme: "dark",
       groqApiKey: "",
-      groqModel: "llama-3.3-70b-versatile",
       openaiApiKey: "",
 
       // The browser build has its own storage, so its choice never reaches the desktop app
       transcriptionProvider: isInTauri() ? "local" : LEGACY_TRANSCRIPTION_PROVIDER,
-      transcriptionModel: "whisper-large-v3-turbo",
+      transcriptionModels: DEFAULT_TRANSCRIPTION_MODELS,
       intelligenceProvider: "groq",
-      intelligenceModel: "llama-3.3-70b-versatile",
+      intelligenceModels: DEFAULT_INTELLIGENCE_MODELS,
       aiActions: DEFAULT_AI_ACTIONS,
 
       customTranscriptionEndpoint: "",
@@ -122,7 +156,7 @@ export const useSettingsStore = create<SettingsStore>()(
       customIntelligenceApiKey: "",
       customIntelligenceModel: "",
 
-      dictationShortcut: "Alt+D",
+      dictationShortcut: DEFAULT_SHORTCUT,
       accessibilityExplained: false,
       autoSaveHistory: true,
       alwaysShowFloatWidget: false,
@@ -135,16 +169,17 @@ export const useSettingsStore = create<SettingsStore>()(
 
       setDefaultLanguage: (lang) => set({ defaultLanguage: lang }),
       setLanguages: (languages) => set({ languages }),
-      setDefaultToneMode: (tone) => set({ defaultToneMode: tone }),
-      setSttEngine: (engine) => set({ sttEngine: engine }),
+      setDefaultToneMode: (id) => set({ defaultToneMode: id }),
+      setTones: (tones) => set({ tones }),
       setTheme: (theme) => set({ theme }),
       setGroqApiKey: (key) => set({ groqApiKey: key }),
-      setGroqModel: (model) => set({ groqModel: model }),
       setOpenaiApiKey: (key) => set({ openaiApiKey: key }),
       setTranscriptionProvider: (provider) => set({ transcriptionProvider: provider }),
-      setTranscriptionModel: (model) => set({ transcriptionModel: model }),
+      setTranscriptionModel: (provider, model) =>
+        set((s) => ({ transcriptionModels: { ...s.transcriptionModels, [provider]: model } })),
       setIntelligenceProvider: (provider) => set({ intelligenceProvider: provider }),
-      setIntelligenceModel: (model) => set({ intelligenceModel: model }),
+      setIntelligenceModel: (provider, model) =>
+        set((s) => ({ intelligenceModels: { ...s.intelligenceModels, [provider]: model } })),
       setAiActions: (actions) => set({ aiActions: actions }),
       setCustomTranscriptionEndpoint: (v) => set({ customTranscriptionEndpoint: v }),
       setCustomTranscriptionApiKey: (v) => set({ customTranscriptionApiKey: v }),
@@ -166,14 +201,7 @@ export const useSettingsStore = create<SettingsStore>()(
     {
       name: "settings",
       storage: createJSONStorage(() => createTauriStorage("settings.json")),
-      // Settings saved before a field existed mean its old default, not the new one
-      merge: (persisted, current) => ({
-        ...current,
-        ...(persisted
-          ? { transcriptionProvider: LEGACY_TRANSCRIPTION_PROVIDER, languages: LEGACY_LANGUAGES }
-          : {}),
-        ...(persisted as Partial<SettingsStore> | undefined),
-      }),
+      merge: mergeSaved,
     }
   )
 );

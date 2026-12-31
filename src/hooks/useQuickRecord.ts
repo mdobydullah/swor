@@ -2,6 +2,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { MIN_WORDS_FOR_CLEANUP } from "../lib/constants";
 import { countWords } from "../lib/formatters";
 import { getCustomName } from "../lib/languages";
+import { shortcutToBadges } from "../lib/shortcut";
+import { getToneInUse } from "../lib/tones";
 import * as audioRecorderSvc from "../services/audioRecorderService";
 import {
   type FloatNotice,
@@ -17,12 +19,13 @@ import {
   showVolumeFloat,
 } from "../services/floatWindowService";
 import { cleanText, resolveIntelligence } from "../services/llmService";
-import { type PasteOutcome, copyAndPaste, shortcutToBadges } from "../services/shortcutService";
+import { type PasteOutcome, copyAndPaste } from "../services/shortcutService";
 import { saveTranscript } from "../services/storageService";
 import { checkBackgroundSTTReady, getSTTConfig, transcribeChunk } from "../services/sttService";
 import type { STTConfig } from "../services/sttService";
 import { useRecordingStore } from "../stores/recordingStore";
 import { useSettingsStore } from "../stores/settingsStore";
+import type { Tone } from "../types/tone";
 
 export type QuickRecordStatus = "idle" | "recording" | "paused" | "processing";
 export type QuickRecordResult = "pasted" | "copied" | "failed" | "cancelled" | null;
@@ -34,7 +37,6 @@ interface SessionOutcome {
   notice: QuickRecordNotice | null;
 }
 
-const SILENCE_THRESHOLD = 0.01;
 const AUTO_STOP_SILENCE_MS = 3_000;
 
 /**
@@ -43,7 +45,7 @@ const AUTO_STOP_SILENCE_MS = 3_000;
  */
 export async function runEnabledActions(
   text: string,
-  tone: ReturnType<typeof useRecordingStore.getState>["toneMode"],
+  tone: Tone,
   lang: string,
   settings: ReturnType<typeof useSettingsStore.getState>,
   onError?: (err: unknown) => void
@@ -175,8 +177,6 @@ export function useQuickRecord() {
   const setupRef = useRef<Promise<void>>(Promise.resolve());
   // First thing that went wrong in this session.
   const failureRef = useRef<string | null>(null);
-  // Whether there was any sound since the last chunk was cut.
-  const heardSinceChunkRef = useRef(false);
   const isPausedRef = useRef(false);
   const lastActivityRef = useRef<number>(Date.now());
   const autoStopTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
@@ -245,17 +245,18 @@ export function useQuickRecord() {
     }
   }, [appendText]);
 
-  async function processChunk(blob: Blob, index: number, config: STTConfig): Promise<void> {
+  async function processChunk(
+    chunk: audioRecorderSvc.AudioChunk,
+    config: STTConfig
+  ): Promise<void> {
     let text = "";
     try {
-      text = await transcribeChunk(blob, config, index).catch(() =>
-        transcribeChunk(blob, config, index)
-      );
+      text = await transcribeChunk(chunk, config);
     } catch (err) {
       // Contributes no text: the failure is reported when the session ends
       failureRef.current ??= errorMessage(err);
     }
-    completedTextsRef.current.set(index, text);
+    completedTextsRef.current.set(chunk.index, text);
     tryFlushInOrder();
   }
 
@@ -292,13 +293,7 @@ export function useQuickRecord() {
       return { result: "copied", reason: "No text field was selected in Swor." };
     }
 
-    // External app: copyAndPaste writes to clipboard, then hide_and_paste
-    // atomically hides float → restores focus → waits → Cmd+V (Rust-side).
-    const outcome = await copyAndPaste(text);
-    if (!keepInClipboard && outcome.result === "pasted") {
-      await writeClipboard("").catch(() => {});
-    }
-    return outcome;
+    return copyAndPaste(text, keepInClipboard);
   }
 
   /** Clean up, paste and save what was transcribed. */
@@ -312,7 +307,8 @@ export function useQuickRecord() {
     }
 
     const settings = useSettingsStore.getState();
-    const { language: lang, toneMode: tone } = useRecordingStore.getState();
+    const { language: lang, toneMode } = useRecordingStore.getState();
+    const tone = getToneInUse(toneMode, settings.tones);
 
     let kind: QuickRecordNotice["kind"] = "info";
     const messages: string[] = [];
@@ -352,11 +348,11 @@ export function useQuickRecord() {
           durationSeconds: durationRef.current,
           language: lang,
           languageName: getCustomName(lang, settings.languages),
-          toneMode: tone,
+          toneMode: tone.id,
+          toneName: tone.name,
           rawText,
           cleanText: finalText,
           wordCount: countWords(finalText),
-          plan: "free",
         });
         globalThis.dispatchEvent(new CustomEvent("transcript-saved"));
         if (result === "failed") messages.push("It is saved in History.");
@@ -465,24 +461,20 @@ export function useQuickRecord() {
     }
 
     await audioRecorderSvc.startRecording(
-      (blob, index) => {
+      (chunk) => {
         if (cancelledRef.current) return;
         // The last chunk arrives after stop(). When nothing was said since the
         // previous one, skip it: speech models invent text for silence.
-        if (!heardSinceChunkRef.current) {
-          completedTextsRef.current.set(index, "");
+        if (!chunk.hasSound) {
+          completedTextsRef.current.set(chunk.index, "");
           return;
         }
-        heardSinceChunkRef.current = false;
-        chunkPromisesRef.current.push(processChunk(blob, index, config));
+        chunkPromisesRef.current.push(processChunk(chunk, config));
       },
       {
-        onVolumeLevel: (level: number) => {
+        onVolumeLevel: (level, isSilent) => {
           if (!sessionActiveRef.current || isPausedRef.current) return;
-          if (level > SILENCE_THRESHOLD) {
-            lastActivityRef.current = Date.now();
-            heardSinceChunkRef.current = true;
-          }
+          if (!isSilent) lastActivityRef.current = Date.now();
           void sendToFloat("volume-level", { level, elapsed: durationRef.current });
         },
       }
@@ -541,7 +533,6 @@ export function useQuickRecord() {
       isPausedRef.current = false;
       cancelledRef.current = false;
       failureRef.current = null;
-      heardSinceChunkRef.current = false;
       sessionActiveRef.current = true;
       setStatus("recording");
 

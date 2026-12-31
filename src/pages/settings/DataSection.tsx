@@ -13,7 +13,7 @@ import { useNotesStore } from "../../stores/notesStore";
 import { useSettingsStore } from "../../stores/settingsStore";
 
 interface Status {
-  tone: "info" | "danger";
+  tone: "info" | "warning" | "danger";
   message: string;
 }
 
@@ -31,10 +31,14 @@ export function DataSection() {
   }
 
   /** Stays until the next attempt, so there is time to read it. */
-  function showFailure(message = "Import failed") {
+  function showLasting(next: Status) {
     clearTimeout(timer.current);
-    if (message === "No file selected") return;
-    setStatus({ tone: "danger", message });
+    setStatus(next);
+  }
+
+  function showFailure(message = "Import failed") {
+    if (message === "No file selected") clearTimeout(timer.current);
+    else showLasting({ tone: "danger", message });
   }
 
   async function handleExportSettings() {
@@ -46,7 +50,11 @@ export function DataSection() {
     if (!result.success) return showFailure(result.error);
     // Sync theme to next-themes (it manages its own state outside Zustand)
     setNextTheme(useSettingsStore.getState().theme);
-    showDone("Settings imported");
+    if (result.skipped) {
+      showLasting({ tone: "warning", message: `Settings imported. ${result.skipped}` });
+    } else {
+      showDone("Settings imported");
+    }
   }
 
   async function handleExportNotes() {
@@ -96,7 +104,9 @@ export function DataSection() {
         {status ? (
           <Callout tone={status.tone}>{status.message}</Callout>
         ) : (
-          <p className="text-label text-ink-3">Cloud sync for paid users coming soon.</p>
+          <p className="text-label text-ink-3">
+            Settings, API keys, notes and history are stored on this device.
+          </p>
         )}
       </output>
     </>

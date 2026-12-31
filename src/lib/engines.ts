@@ -1,9 +1,7 @@
-import type { STTEngineLabel } from "../hooks/useRecording";
+import type { TranscriptionEngine } from "./languages";
 
 /** What the app calls each transcription engine. */
-export const ENGINE_NAMES: Record<STTEngineLabel, string> = {
-  device: "Browser speech",
-  "ollama-device": "Browser speech",
+export const ENGINE_NAMES: Record<TranscriptionEngine, string> = {
   openai: "OpenAI",
   groq: "Groq",
   custom: "Custom",

@@ -16,9 +16,10 @@ export function formatWordCount(count: number): string {
   return `${count} word${count !== 1 ? "s" : ""}`;
 }
 
+/** Dates and times follow the language of the system, not the language of the app. */
 export function formatDateTime(dateString: string): string {
   const date = new Date(dateString);
-  const day = date.toLocaleDateString("en-US", {
+  const day = date.toLocaleDateString(undefined, {
     month: "short",
     day: "numeric",
     year: "numeric",
@@ -33,10 +34,9 @@ export function formatShortDuration(seconds: number): string {
 }
 
 export function formatTime(dateString: string): string {
-  return new Date(dateString).toLocaleTimeString("en-US", {
+  return new Date(dateString).toLocaleTimeString(undefined, {
     hour: "numeric",
     minute: "2-digit",
-    hour12: true,
   });
 }
 
@@ -47,5 +47,5 @@ export function formatDay(dateString: string): string {
   if (date.toDateString() === day.toDateString()) return "Today";
   day.setDate(day.getDate() - 1);
   if (date.toDateString() === day.toDateString()) return "Yesterday";
-  return date.toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric" });
+  return date.toLocaleDateString(undefined, { month: "long", day: "numeric", year: "numeric" });
 }

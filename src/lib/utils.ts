@@ -9,7 +9,7 @@ const twMerge = extendTailwindMerge({
       borderRadius: ["control", "card", "modal"],
     },
     classGroups: {
-      "font-size": [{ text: ["caption", "label", "body", "reading", "title", "timer"] }],
+      "font-size": [{ text: ["caption", "label", "body", "reading", "live", "title"] }],
       shadow: [{ shadow: ["control", "overlay", "modal"] }],
     },
   },

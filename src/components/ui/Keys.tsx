@@ -1,4 +1,4 @@
-import { shortcutToBadges } from "../../services/shortcutService";
+import { shortcutToBadges } from "../../lib/shortcut";
 
 /** A keyboard shortcut as keycaps, drawn like the ones in the floating window. */
 export function Keys({ shortcut }: Readonly<{ shortcut: string }>) {

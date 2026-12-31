@@ -1,15 +1,10 @@
-import { useSettingsStore } from "../stores/settingsStore";
-import type { TranscriptionProvider } from "../stores/settingsStore";
+import { z } from "zod";
 import { AUTO, type SavedLanguage, hasLanguage, sanitizeLanguages } from "../lib/languages";
-import {
-  getAllNotes,
-  getFolders,
-  saveFolders,
-  saveNote,
-} from "./notesStorageService";
+import { migrateSettings } from "../lib/settingsMigration";
+import { type ExportedSettings, getExportedSettings, parseSettings } from "../lib/settingsSchema";
+import { useSettingsStore } from "../stores/settingsStore";
 import type { Note, NoteFolder } from "../types/note";
-import type { AIAction } from "../types/aiAction";
-import type { ToneMode } from "../types/tone";
+import { getAllNotes, getFolders, saveFolders, saveNote } from "./notesStorageService";
 
 // ─── Export types ───
 
@@ -17,38 +12,14 @@ interface SettingsExport {
   _type: "swor-settings";
   _version: 1;
   exportedAt: string;
-  settings: {
-    defaultLanguage: string;
-    /** Missing from files exported before languages could be added. */
-    languages?: SavedLanguage[];
-    defaultToneMode: ToneMode;
-    sttEngine: "auto" | "device" | "openai";
-    theme: "dark" | "light" | "system";
-    groqApiKey: string;
-    groqModel: string;
-    openaiApiKey: string;
-    transcriptionProvider: TranscriptionProvider;
-    transcriptionModel: string;
-    intelligenceProvider: "openai" | "groq" | "custom";
-    intelligenceModel: string;
-    aiActions: AIAction[];
-    customTranscriptionEndpoint: string;
-    customTranscriptionApiKey: string;
-    customTranscriptionModel: string;
-    customIntelligenceEndpoint: string;
-    customIntelligenceApiKey: string;
-    customIntelligenceModel: string;
-    dictationShortcut: string;
-    autoSaveHistory: boolean;
-    alwaysShowFloatWidget: boolean;
-    floatWidgetBg: string;
-    floatWidgetOpacity: number;
-    floatWidgetTextColor: string;
-    launchAtLogin: boolean;
-    runInBackground: boolean;
-    keepInClipboard: boolean;
-  };
+  settings: ExportedSettings;
 }
+
+const settingsFileSchema = z.object({
+  _type: z.literal("swor-settings"),
+  _version: z.literal(1),
+  settings: z.record(z.unknown()),
+});
 
 interface NotesExport {
   _type: "swor-notes";
@@ -119,7 +90,10 @@ async function openJsonFile(): Promise<string | null> {
     input.accept = ".json";
     input.onchange = async () => {
       const file = input.files?.[0];
-      if (!file) { resolve(null); return; }
+      if (!file) {
+        resolve(null);
+        return;
+      }
       const text = await file.text();
       resolve(text);
     };
@@ -131,42 +105,11 @@ async function openJsonFile(): Promise<string | null> {
 // ─── Export settings ───
 
 export async function exportSettings(): Promise<boolean> {
-  const state = useSettingsStore.getState();
-
   const data: SettingsExport = {
     _type: "swor-settings",
     _version: 1,
     exportedAt: new Date().toISOString(),
-    settings: {
-      defaultLanguage: state.defaultLanguage,
-      languages: state.languages,
-      defaultToneMode: state.defaultToneMode,
-      sttEngine: state.sttEngine,
-      theme: state.theme,
-      groqApiKey: state.groqApiKey,
-      groqModel: state.groqModel,
-      openaiApiKey: state.openaiApiKey,
-      transcriptionProvider: state.transcriptionProvider,
-      transcriptionModel: state.transcriptionModel,
-      intelligenceProvider: state.intelligenceProvider,
-      intelligenceModel: state.intelligenceModel,
-      aiActions: state.aiActions,
-      customTranscriptionEndpoint: state.customTranscriptionEndpoint,
-      customTranscriptionApiKey: state.customTranscriptionApiKey,
-      customTranscriptionModel: state.customTranscriptionModel,
-      customIntelligenceEndpoint: state.customIntelligenceEndpoint,
-      customIntelligenceApiKey: state.customIntelligenceApiKey,
-      customIntelligenceModel: state.customIntelligenceModel,
-      dictationShortcut: state.dictationShortcut,
-      autoSaveHistory: state.autoSaveHistory,
-      alwaysShowFloatWidget: state.alwaysShowFloatWidget,
-      floatWidgetBg: state.floatWidgetBg,
-      floatWidgetOpacity: state.floatWidgetOpacity,
-      floatWidgetTextColor: state.floatWidgetTextColor,
-      launchAtLogin: state.launchAtLogin,
-      runInBackground: state.runInBackground,
-      keepInClipboard: state.keepInClipboard,
-    },
+    settings: getExportedSettings(useSettingsStore.getState()),
   };
 
   return saveJsonFile(data, `swor-settings-${new Date().toISOString().slice(0, 10)}.json`);
@@ -175,40 +118,55 @@ export async function exportSettings(): Promise<boolean> {
 // ─── Import settings ───
 
 /**
- * The languages to use after an import. A file without a usable list keeps the current one, plus
- * the file's default language: that one was available where the file came from.
+ * The languages to use after importing a file without a usable list: the current ones, plus the
+ * file's default language. That one was available where the file came from.
  */
-function getImportedLanguages(settings: SettingsExport["settings"]): SavedLanguage[] {
-  const imported = sanitizeLanguages(settings.languages);
-  if (imported.length > 0) return imported;
-
+function getLanguagesWithDefault(defaultLanguage = AUTO): SavedLanguage[] {
   const { languages } = useSettingsStore.getState();
-  const { defaultLanguage } = settings;
-  if (defaultLanguage === AUTO || hasLanguage(languages, String(defaultLanguage))) return languages;
+  if (defaultLanguage === AUTO || hasLanguage(languages, defaultLanguage)) return languages;
   return [...languages, ...sanitizeLanguages([{ code: defaultLanguage }])];
 }
 
-export async function importSettings(): Promise<{ success: boolean; error?: string }> {
+function describeSkipped(dropped: string[], shortened: string[]): string | undefined {
+  const sentences: string[] = [];
+  if (dropped.length > 0) {
+    sentences.push(`These weren't valid, so your current ones were kept: ${dropped.join(", ")}.`);
+  }
+  if (shortened.length > 0) {
+    sentences.push(`Some entries weren't valid and were left out of: ${shortened.join(", ")}.`);
+  }
+  return sentences.length > 0 ? sentences.join(" ") : undefined;
+}
+
+/** `skipped` says what in the file couldn't be used, written for the user. */
+export async function importSettings(): Promise<{
+  success: boolean;
+  skipped?: string;
+  error?: string;
+}> {
   const text = await openJsonFile();
   if (!text) return { success: false, error: "No file selected" };
 
+  let content: unknown;
   try {
-    const data = JSON.parse(text) as SettingsExport;
-
-    if (data._type !== "swor-settings" || data._version !== 1) {
-      return { success: false, error: "Invalid settings file format" };
-    }
-
-    // Force-apply all settings in a single batch update
-    useSettingsStore.setState({
-      ...data.settings,
-      languages: getImportedLanguages(data.settings),
-    });
-
-    return { success: true };
+    content = JSON.parse(text);
   } catch {
     return { success: false, error: "Failed to parse settings file" };
   }
+  const file = settingsFileSchema.safeParse(content);
+  if (!file.success) return { success: false, error: "Invalid settings file format" };
+
+  const current = useSettingsStore.getState();
+  const { settings, dropped, shortened } = parseSettings(
+    migrateSettings(file.data.settings, current)
+  );
+  // In a single batch. A default tone that isn't in the list is kept: Preferences and Record say
+  // which one is used instead.
+  useSettingsStore.setState({
+    ...settings,
+    languages: settings.languages ?? getLanguagesWithDefault(settings.defaultLanguage),
+  });
+  return { success: true, skipped: describeSkipped(dropped, shortened) };
 }
 
 // ─── Export notes ───
@@ -230,7 +188,11 @@ export async function exportNotes(): Promise<boolean> {
 
 // ─── Import notes ───
 
-export async function importNotes(): Promise<{ success: boolean; imported?: { folders: number; notes: number }; error?: string }> {
+export async function importNotes(): Promise<{
+  success: boolean;
+  imported?: { folders: number; notes: number };
+  error?: string;
+}> {
   const text = await openJsonFile();
   if (!text) return { success: false, error: "No file selected" };
 

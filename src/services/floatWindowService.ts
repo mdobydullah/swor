@@ -173,15 +173,6 @@ export async function showMainWindow(): Promise<void> {
   }
 }
 
-export async function restoreFocus(): Promise<void> {
-  if (!isInTauri()) return;
-  try {
-    await invoke("restore_focus");
-  } catch {
-    // ignore
-  }
-}
-
 export async function showVolumeFloat(): Promise<void> {
   if (!isInTauri()) return;
   try {

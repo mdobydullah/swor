@@ -40,7 +40,7 @@ function formatDate(iso: string): string {
   if (diff < 60_000) return "now";
   if (diff < 3_600_000) return `${Math.floor(diff / 60_000)}m ago`;
   if (diff < 86_400_000) return `${Math.floor(diff / 3_600_000)}h ago`;
-  return d.toLocaleDateString("en-US", {
+  return d.toLocaleDateString(undefined, {
     month: "short",
     day: "numeric",
     year: d.getFullYear() !== now.getFullYear() ? "numeric" : undefined,
@@ -377,7 +377,7 @@ function NoteEditor({ noteId }: NoteEditorProps) {
     [debouncedSave]
   );
 
-  const { toggleRecording, isRecording, error, sttEngine, setupProblem } =
+  const { toggleRecording, isRecording, error, engine, setupProblem } =
     useNoteRecording(handleVoiceText);
 
   if (!note) return null;
@@ -438,11 +438,11 @@ function NoteEditor({ noteId }: NoteEditorProps) {
         <button
           type="button"
           title="Engine"
-          aria-label={`Engine: ${ENGINE_NAMES[sttEngine]}. Change in Settings`}
+          aria-label={`Engine: ${ENGINE_NAMES[engine]}. Change in Settings`}
           onClick={() => openSettings(true, "transcription")}
           className={cn(selectorTriggerCls.compact, "max-lg:hidden")}
         >
-          {ENGINE_NAMES[sttEngine]}
+          {ENGINE_NAMES[engine]}
         </button>
         <LanguageSelector variant="compact" />
         <ToneSelector variant="compact" />

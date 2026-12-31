@@ -1,17 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { getSpeechTag } from "../lib/languages";
+import { getToneInUse } from "../lib/tones";
 import * as audioRecorderSvc from "../services/audioRecorderService";
 import { describeSTTProblem, getSTTConfig, transcribeChunk } from "../services/sttService";
 import type { STTConfig } from "../services/sttService";
 import { useRecordingStore } from "../stores/recordingStore";
 import { useSettingsStore } from "../stores/settingsStore";
 import { runEnabledActions } from "./useQuickRecord";
-import {
-  type STTEngineLabel,
-  deriveEngineLabel,
-  endRecognition,
-  getSpeechRecognitionCtor,
-} from "./useRecording";
 import { useSTTReadiness } from "./useSTTReadiness";
 
 /**
@@ -25,23 +19,13 @@ export function useNoteRecording(onText: (text: string) => void) {
 
   const language = useRecordingStore((s) => s.language);
 
-  const sttEngine = useSettingsStore((s) => s.sttEngine);
-  const transcriptionProvider = useSettingsStore((s) => s.transcriptionProvider);
-  const customEndpoint = useSettingsStore((s) => s.customTranscriptionEndpoint);
-  const { problem: setupProblem, isChecking, models } = useSTTReadiness(language);
-
-  const engineLabel: STTEngineLabel = deriveEngineLabel(
-    sttEngine,
-    transcriptionProvider,
-    customEndpoint
-  );
+  const { engine, problem: setupProblem, isChecking, models } = useSTTReadiness(language);
 
   // Refs
   const onTextRef = useRef(onText);
   onTextRef.current = onText;
-  const recognitionRef = useRef<SpeechRecognition | null>(null);
-  const shouldRecordRef = useRef(false);
-  const isApiModeRef = useRef(false);
+  /** Whether this hook, not quick record, last started the shared recorder. */
+  const ownsRecorderRef = useRef(false);
   /** The start still waiting for the microphone, if any. */
   const startRef = useRef<AbortController | null>(null);
   const chunkPromisesRef = useRef<Promise<void>[]>([]);
@@ -55,7 +39,11 @@ export function useNoteRecording(onText: (text: string) => void) {
     try {
       const settings = useSettingsStore.getState();
       const { toneMode, language: lang } = useRecordingStore.getState();
-      const cleaned = await runEnabledActions(rawText, toneMode, lang, settings);
+      const tone = getToneInUse(toneMode, settings.tones);
+      const cleaned = await runEnabledActions(rawText, tone, lang, settings, (err) => {
+        const reason = err instanceof Error ? err.message : String(err);
+        setError(`AI cleanup didn't finish, so the text may be unedited: ${reason}`);
+      });
       onTextRef.current(cleaned);
     } catch {
       // If actions fail, emit raw text
@@ -73,90 +61,30 @@ export function useNoteRecording(onText: (text: string) => void) {
     }
   }, [processAndEmit]);
 
-  // ─── Device STT (Web Speech API) ───
+  // ─── Record and transcribe ───
 
-  function startDeviceSTT() {
-    const SR = getSpeechRecognitionCtor();
-    if (!SR) {
-      setError("Your browser doesn't support voice recording. Please use Chrome or Edge.");
-      return;
-    }
-    shouldRecordRef.current = true;
-    isApiModeRef.current = false;
-    setIsRecording(true);
-
-    const recognition = new SR();
-    recognition.continuous = true;
-    recognition.interimResults = false;
-    recognition.lang = getSpeechTag(language);
-
-    recognition.onresult = (event: SpeechRecognitionEvent) => {
-      for (let i = event.resultIndex; i < event.results.length; i++) {
-        if (event.results[i].isFinal) {
-          void processAndEmit(event.results[i][0].transcript);
-        }
-      }
-    };
-
-    recognition.onerror = (event: SpeechRecognitionErrorEvent) => {
-      if (event.error === "no-speech" || event.error === "aborted") return;
-      setError(`Speech recognition error: ${event.error}`);
-      stopDeviceSTT();
-    };
-
-    recognition.onend = () => {
-      if (shouldRecordRef.current) {
-        try {
-          recognition.start();
-        } catch {
-          // Already started or stopping: ignore
-        }
-      }
-    };
-
-    recognitionRef.current = recognition;
-    recognition.start();
-  }
-
-  function stopDeviceSTT() {
-    shouldRecordRef.current = false;
-    if (recognitionRef.current) endRecognition(recognitionRef.current);
-    recognitionRef.current = null;
-    setIsRecording(false);
-  }
-
-  // ─── API STT (OpenAI / Groq / Custom) ───
-
-  async function startAPISTT(config: STTConfig) {
+  async function startNoteRecording(config: STTConfig) {
     chunkPromisesRef.current = [];
     completedTextsRef.current = new Map();
     nextToAppendRef.current = 0;
-    isApiModeRef.current = true;
+    ownsRecorderRef.current = true;
     setIsRecording(true);
     const start = new AbortController();
     startRef.current = start;
 
     try {
-      await audioRecorderSvc.startRecording((blob, index) => {
-        const promise = (async () => {
+      await audioRecorderSvc.startRecording((chunk) => {
+        const transcribe = async () => {
+          let text = "";
           try {
-            const text = await transcribeChunk(blob, config, index);
-            completedTextsRef.current.set(index, text);
-            tryFlushInOrder();
-          } catch {
-            // Auto-retry once
-            try {
-              const text = await transcribeChunk(blob, config, index);
-              completedTextsRef.current.set(index, text);
-              tryFlushInOrder();
-            } catch (retryErr) {
-              completedTextsRef.current.set(index, "");
-              setError(retryErr instanceof Error ? retryErr.message : String(retryErr));
-              tryFlushInOrder();
-            }
+            text = await transcribeChunk(chunk, config);
+          } catch (err) {
+            setError(err instanceof Error ? err.message : String(err));
           }
-        })();
-        chunkPromisesRef.current.push(promise);
+          completedTextsRef.current.set(chunk.index, text);
+          tryFlushInOrder();
+        };
+        chunkPromisesRef.current.push(transcribe());
       }, start);
     } catch (err) {
       // Stopping already reset everything
@@ -177,7 +105,7 @@ export function useNoteRecording(onText: (text: string) => void) {
     }
   }
 
-  async function stopAPISTT() {
+  async function stopNoteRecording() {
     startRef.current?.abort();
     startRef.current = null;
     setIsRecording(false);
@@ -190,8 +118,7 @@ export function useNoteRecording(onText: (text: string) => void) {
 
   function toggleRecording() {
     if (isRecording) {
-      if (isApiModeRef.current) void stopAPISTT();
-      else stopDeviceSTT();
+      void stopNoteRecording();
       return;
     }
 
@@ -203,11 +130,7 @@ export function useNoteRecording(onText: (text: string) => void) {
     // The problem is on screen already
     if (describeSTTProblem(config, models) !== null) return;
 
-    if (config.provider === "device") {
-      startDeviceSTT();
-    } else {
-      void startAPISTT(config);
-    }
+    void startNoteRecording(config);
   }
 
   // ─── Cleanup ───
@@ -215,12 +138,9 @@ export function useNoteRecording(onText: (text: string) => void) {
   useEffect(() => {
     return () => {
       startRef.current?.abort();
-      shouldRecordRef.current = false;
-      if (recognitionRef.current) endRecognition(recognitionRef.current);
-      recognitionRef.current = null;
-      if (isApiModeRef.current) void audioRecorderSvc.stopRecording();
+      if (ownsRecorderRef.current) void audioRecorderSvc.stopRecording();
     };
   }, []);
 
-  return { toggleRecording, isRecording, error, sttEngine: engineLabel, setupProblem };
+  return { toggleRecording, isRecording, error, engine, setupProblem };
 }

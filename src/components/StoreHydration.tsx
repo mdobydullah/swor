@@ -1,4 +1,5 @@
 import { type ReactNode, useSyncExternalStore } from "react";
+import { useRecordingDefaults } from "../hooks/useRecordingDefaults";
 import { useSystemSettings } from "../hooks/useSystemSettings";
 import { useNotesStore } from "../stores/notesStore";
 import { useRecordingStore } from "../stores/recordingStore";
@@ -33,13 +34,14 @@ export function StoreHydration({ children }: { children: ReactNode }) {
 
   return (
     <>
-      <SystemSettingsSync />
+      <SettingsSync />
       {children}
     </>
   );
 }
 
-function SystemSettingsSync() {
+function SettingsSync() {
+  useRecordingDefaults();
   useSystemSettings();
   return null;
 }

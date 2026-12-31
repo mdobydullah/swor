@@ -13,9 +13,6 @@ export interface Language {
   label: string;
   /** Equal to `label` when there is nothing to add. */
   nativeLabel: string;
-  /** BCP-47 tag for the Web Speech API, if browsers can recognize the language. */
-  speechTag?: string;
-  speechUnreliable: boolean;
   rtl: boolean;
   /** Typed in by the user. Swor knows nothing about it but its name. */
   custom: boolean;
@@ -41,10 +38,9 @@ function toSearchText(text: string): string {
 
 /** The languages Whisper accepts, sorted by English name. */
 const LANGUAGES: readonly Language[] = LANGUAGE_CATALOG.map(
-  ({ rtl = false, speechUnreliable = false, aliases = "", ...entry }) => ({
+  ({ rtl = false, aliases = "", ...entry }) => ({
     ...entry,
     rtl,
-    speechUnreliable,
     custom: false,
     searchText: toSearchText(`${entry.label} ${entry.nativeLabel} ${aliases}`),
   })
@@ -71,8 +67,6 @@ export function getLanguage({ code, name }: SavedLanguage): Language {
       code,
       label,
       nativeLabel: label,
-      speechTag: code,
-      speechUnreliable: false,
       rtl: false,
       custom: true,
       searchText: "",
@@ -104,11 +98,6 @@ export function describeLanguageForPrompt(language: SavedLanguage): string {
 /** The `language` field for a transcription service. Undefined leaves detection to the service. */
 export function getLanguageParam(code: string): string | undefined {
   return code === AUTO || code === "" ? undefined : code;
-}
-
-/** `lang` for the Web Speech API. Empty means the browser's default. */
-export function getSpeechTag(code: string): string {
-  return code === AUTO ? "" : (getLanguage({ code }).speechTag ?? "");
 }
 
 /** Catalog languages matching a name or code, best first. An empty query matches everything. */
@@ -172,7 +161,7 @@ export function sanitizeLanguages(value: unknown): SavedLanguage[] {
 
 // ─── What each engine can do with a language ───
 
-export type TranscriptionEngine = "device" | "openai" | "groq" | "custom" | "local";
+export type TranscriptionEngine = "openai" | "groq" | "custom" | "local";
 
 /** The parts of an on-device model that decide which languages work. */
 export interface LocalPack {
@@ -182,8 +171,6 @@ export interface LocalPack {
 
 export type LanguageStatus =
   | { kind: "ready" }
-  /** Works, but expect mistakes. */
-  | { kind: "unreliable" }
   | { kind: "needs-download" }
   | { kind: "unavailable"; reason: string };
 
@@ -210,12 +197,6 @@ export function getLanguageStatus(
   languages: readonly SavedLanguage[],
   packs: readonly LocalPack[] | undefined
 ): LanguageStatus {
-  if (engine === "device") {
-    if (code === AUTO) return READY;
-    const { speechTag, speechUnreliable } = getLanguage({ code });
-    if (!speechTag) return { kind: "unavailable", reason: "Not available with browser speech" };
-    return speechUnreliable ? { kind: "unreliable" } : READY;
-  }
   if (engine !== "local" || packs === undefined) return READY;
 
   const matching = findPacks(packs, code, languages);
@@ -264,17 +245,17 @@ export function describeLanguageProblem(
     };
   }
   if (status.kind === "unavailable") {
-    const where = engine === "device" ? "with browser speech" : "on-device";
     if (code === AUTO) {
       return {
         title: "Transcription isn't set up",
-        message: `None of your languages is available ${where}. Add another in Settings → Preferences or choose another provider in Settings → Transcription.`,
+        message:
+          "None of your languages is available on-device. Add another in Settings → Preferences or choose another provider in Settings → Transcription.",
         section: "transcription",
       };
     }
     return {
       title: "Choose another language",
-      message: `${label} isn't available ${where}. Choose another language or another provider in Settings → Transcription.`,
+      message: `${label} isn't available on-device. Choose another language or another provider in Settings → Transcription.`,
       section: "transcription",
       needsLanguage: true,
     };

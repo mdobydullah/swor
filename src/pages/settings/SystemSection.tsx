@@ -17,7 +17,7 @@ export function SystemSection() {
       />
       <SwitchRow
         label="Run in background"
-        help="Closing the window keeps Swor running. Click its menu bar icon to reopen it."
+        help="Closing the window keeps Swor running in the menu bar instead of quitting. Minimizing always does. Click the menu bar icon to reopen it."
         checked={runInBackground}
         onChange={setRunInBackground}
       />

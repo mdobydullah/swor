@@ -14,7 +14,7 @@ import { useRecordingStore } from "../stores/recordingStore";
 import { useSettingsModalStore } from "../stores/settingsModalStore";
 import { useSettingsStore } from "../stores/settingsStore";
 import { LanguageName } from "./LanguageName";
-import { MenuItem } from "./ui/Menu";
+import { MenuFooter, MenuItem } from "./ui/Menu";
 import { Selector, type SelectorVariant } from "./ui/Selector";
 
 function describeStatus(status: LanguageStatus): string | undefined {
@@ -72,7 +72,7 @@ export function LanguageSelector({ variant }: Readonly<{ variant?: SelectorVaria
                 </MenuItem>
               );
             })}
-            <div className="sticky -bottom-1 -mx-1 -mb-1 mt-1 border-t border-line bg-raised p-1">
+            <MenuFooter>
               <MenuItem
                 icon={<Languages size={14} />}
                 onSelect={() => {
@@ -82,7 +82,7 @@ export function LanguageSelector({ variant }: Readonly<{ variant?: SelectorVaria
               >
                 Manage languages
               </MenuItem>
-            </div>
+            </MenuFooter>
           </>
         );
       }}
