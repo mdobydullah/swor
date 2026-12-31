@@ -4,9 +4,9 @@
 
 Swor is a desktop voice dictation app. Speak and Swor transcribes your voice, cleans up filler words, fixes errors and rewrites the text in the tone you choose: casual, formal, email, SMS and more or one you write yourself. A global shortcut does all of this from any app and pastes the result there.
 
-**Languages:** New installs start with English. Users add any language Whisper accepts or a custom code. See [Multi-Language Support](../features/05-multi-language.md).
+**Languages:** New installs start with English. Users add any language Whisper or the on-device models know or a custom code. See [Multi-Language Support](../features/05-multi-language.md).
 
-**Platforms:** Desktop only. macOS is supported and tested. Windows and Linux should build but are untested. `npm run dev` runs the frontend in a browser as a developer tool, without the Tauri features.
+**Platforms:** Desktop only. macOS 13 or later is supported and tested on Apple Silicon. Windows and Linux should build but are untested, see the [release plan](03-build-and-publish.md). `npm run dev` runs the frontend in a browser as a developer tool, without the Tauri features.
 
 ---
 
@@ -67,7 +67,7 @@ swor/
 │   ├── lib/
 │   │   ├── providerSetup.ts      # Where requests go. The only source of a base URL
 │   │   ├── apiError.ts           # Readable messages for API errors
-│   │   ├── languageCatalog.ts    # The languages Whisper accepts
+│   │   ├── languageCatalog.ts    # The languages Whisper or the on-device models know
 │   │   ├── languages.ts          # Language names, search, status per engine
 │   │   ├── settingsMigration.ts  # Settings from older versions
 │   │   ├── settingsSchema.ts     # What an imported setting may be
@@ -80,11 +80,12 @@ swor/
 │   │   ├── lib.rs                # Plugins, tray, command registration
 │   │   └── commands/
 │   │       ├── asr.rs            # On-device models and transcription
-│   │       ├── http.rs           # HTTP POST proxy (bypasses CORS)
+│   │       ├── asr_packs.rs      # Catalog of the on-device models
+│   │       ├── http.rs           # HTTP GET and POST proxy (bypasses CORS)
 │   │       ├── paste.rs          # Paste into the target app
-│   │       ├── permissions.rs    # macOS paste permission
+│   │       ├── permissions.rs    # macOS permissions
 │   │       ├── window.rs         # Float, focus, tray, keeping the webview alive
-│   │       └── storage.rs        # Placeholder
+│   │       └── storage.rs        # Saves stores without risking the old file
 │   ├── capabilities/             # Permissions per window
 │   ├── Cargo.toml
 │   └── tauri.conf.json

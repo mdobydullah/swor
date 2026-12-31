@@ -2,6 +2,8 @@
 
 ## Prerequisites
 
+On a Mac, macOS 13 or later. Intel Macs, Windows and Linux should build but are untested.
+
 | Tool | Version | Install |
 |------|---------|---------|
 | Node.js | 22 or later | [nodejs.org](https://nodejs.org) |
@@ -55,6 +57,8 @@ Opens at `http://localhost:1420`. This is a developer tool for quick UI work, no
 
 New installs use On-device transcription. Download a model in **Settings → Transcription** and no API key is needed.
 
+The Text Cleanup action is selected from the start. It does nothing until the provider in **Settings → Intelligence** (Groq at first) has a key.
+
 Keys are optional and entered in Settings, never in `.env` files or source code:
 
 | Provider | Used for | Get a key |
@@ -75,7 +79,7 @@ Keys are stored unencrypted in `settings.json` in the app data folder:
 
 ## macOS Permissions in Development
 
-macOS gives permissions to the app that started the process. Under `npm run tauri dev` that is your terminal or IDE, so allow **that app**, not Swor, to paste. See [Accessibility Permission](../features/03-floating-volume-window.md#accessibility-permission-macos).
+macOS gives permissions to the app that started the process. Under `npm run tauri dev` that is your terminal or IDE, so allow **that app**, not Swor, to paste. Settings → Permissions shows that app's permissions too and says so in development builds. See [Accessibility Permission](../features/03-floating-volume-window.md#accessibility-permission-macos).
 
 ---
 

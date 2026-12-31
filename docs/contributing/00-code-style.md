@@ -103,7 +103,7 @@ See [Theming](../features/04-theming.md) for color tokens.
 | Services | camelCase with `Service` suffix | `llmService.ts` |
 | Stores | camelCase with `Store` suffix | `settingsStore.ts` |
 | Types | PascalCase | `Transcript`, `Tone` |
-| Constants | UPPER_SNAKE_CASE | `SILENCE_THRESHOLD` |
+| Constants | UPPER_SNAKE_CASE | `SAVE_DELAY_MS` |
 
 ---
 

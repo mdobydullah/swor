@@ -5,7 +5,7 @@
 Theme support uses [next-themes](https://github.com/pacocoursey/next-themes) with Tailwind v4 class-based dark mode.
 
 - **Default:** Follows system preference on first launch
-- **Persisted:** User choice saved to `localStorage` automatically
+- **Persisted:** `next-themes` saves the user's choice to `localStorage`. That is the theme on screen. `theme` in `settingsStore` (default `"system"`) follows it for exports
 - **Transition:** none. `disableTransitionOnChange` switches every surface in the same frame
 
 ---

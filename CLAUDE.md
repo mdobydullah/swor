@@ -47,7 +47,7 @@ See [docs/core/00-overview.md](docs/core/00-overview.md) for the full tech stack
 | Storage | `src/services/storageService.ts` | History read/write (Tauri Store). Open every store with `openStore` in `src/lib/tauriStorage.ts`, which saves without risking the old file |
 | Shortcut | `src/services/shortcutService.ts` | Global shortcut + clipboard + paste. Key names and capture are in `src/lib/shortcut.ts`, presses and holds in `src/lib/shortcutPress.ts` |
 | Float | `src/services/floatWindowService.ts` | Volume-float window show/hide |
-| Permissions | `src/services/permissionService.ts` | macOS Accessibility permission: check and request |
+| Permissions | `src/services/permissionService.ts` | macOS microphone, Accessibility and Automation permissions: check and request. The only place for it |
 | HTTP | `src/lib/http.ts` | CORS proxy (Rust in Tauri, Vite proxy in browser) and `withTimeout` |
 | Export/Import | `src/services/exportImportService.ts` | Settings & notes export (JSON) / import, history export, with native file dialogs. Fields and their checks are in `src/lib/settingsSchema.ts`, old formats in `src/lib/settingsMigration.ts` |
 | Notes Storage | `src/services/notesStorageService.ts` | Notes & folders CRUD (Tauri Store + localStorage fallback) |
@@ -150,7 +150,7 @@ Detailed docs in `docs/`:
 - [00-overview.md](docs/core/00-overview.md): Tech stack, project structure
 - [01-setup.md](docs/core/01-setup.md): Prerequisites, install, run
 - [02-architecture.md](docs/core/02-architecture.md): Pipelines, services, stores
-- [03-build-and-publish.md](docs/core/03-build-and-publish.md): Build, signing, CI
+- [03-build-and-publish.md](docs/core/03-build-and-publish.md): Build, release, signing
 
 **Features:**
 - [00-recording-and-stt.md](docs/features/00-recording-and-stt.md): Audio, chunking, STT providers
@@ -162,6 +162,7 @@ Detailed docs in `docs/`:
 - [06-notes.md](docs/features/06-notes.md): Notes feature, folders, drag-and-drop
 - [07-export-import.md](docs/features/07-export-import.md): Settings & notes export/import, file formats
 - [08-dictionary.md](docs/features/08-dictionary.md): Terms, replacements, hints for speech models
+- [09-history.md](docs/features/09-history.md): Search, limit, export
 
 **Contributing:**
 - [00-code-style.md](docs/contributing/00-code-style.md): Conventions, constraints, patterns

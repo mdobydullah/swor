@@ -1,49 +1,105 @@
 # Build & Publish
 
-macOS is the only platform that has been tested. The Windows and Linux steps follow Tauri's defaults and have not been tried with Swor.
+**Release plan:** 1.0.0 is the macOS release, for Apple Silicon. Windows is planned for 1.1.0 and Linux for later. Until then both can only be built from source and are untested.
 
-There are no published releases yet.
+Releases are made by hand on an Apple Silicon Mac and published on GitHub Releases. The app is ad-hoc signed and not notarized, because there is no Apple Developer membership behind it.
 
 ---
 
-## Build for Production
+## Release for macOS
 
-Build on the platform you are building for.
+### 1. Set the version
 
-### macOS
+The version is in five files. Keep them the same:
 
-```bash
-# For the Mac you are on
-npm run tauri build
-# Output: src-tauri/target/release/bundle/ (.app and .dmg)
+| File | How |
+|------|-----|
+| `package.json`, `package-lock.json` | `npm version 1.0.0 --no-git-tag-version` |
+| `src-tauri/tauri.conf.json` | By hand |
+| `src-tauri/Cargo.toml` | By hand |
+| `src-tauri/Cargo.lock` | `cd src-tauri && cargo check` |
 
-# Universal binary (Apple Silicon + Intel)
-rustup target add aarch64-apple-darwin x86_64-apple-darwin
-npm run tauri build -- --target universal-apple-darwin
-# Output: src-tauri/target/universal-apple-darwin/release/bundle/
-```
+Settings → About shows the version from `tauri.conf.json`. Set the date in `CHANGELOG.md` too. Commit as `chore: bump version to 1.0.0`.
 
-### Windows
+### 2. Build
 
 ```bash
-npm run tauri build
-# Output: src-tauri\target\release\bundle\ (NSIS installer and .msi)
+npm ci && npm run tauri build
 ```
 
-The NSIS installer has a language selector (`bundle.windows.nsis` in `tauri.conf.json`).
+| Output in `src-tauri/target/release/bundle/` | |
+|---|---|
+| `dmg/Swor_1.0.0_aarch64.dmg` | The file to publish |
+| `macos/Swor.app` | The same app |
 
-### Linux
+Creating the DMG drives Finder to lay out its window. It needs a logged-in desktop session and macOS may ask to let the terminal control Finder. Without one, `npm run tauri build -- --bundles app` builds the app only.
+
+### 3. Verify
 
 ```bash
-npm run tauri build
-# Output: src-tauri/target/release/bundle/ (.deb, .rpm and .AppImage)
+cd src-tauri/target/release/bundle
+codesign --verify --deep --strict --verbose=2 macos/Swor.app
+codesign -dv --entitlements - macos/Swor.app
+shasum -a 256 dmg/Swor_1.0.0_aarch64.dmg
 ```
 
-Install the [system libraries Tauri needs](https://v2.tauri.app/start/prerequisites/#linux) first.
+The second command has to show:
 
-### Frontend only
+- `Identifier=app.swor.dictate`
+- `Signature=adhoc`
+- `runtime` in the `flags`
+- the entitlements `com.apple.security.device.audio-input` and `com.apple.security.automation.apple-events`
 
-`npm run build` type-checks and writes the frontend to `dist/`. The Tauri build runs it for you. The result is not a usable web app.
+Without the last two, macOS refuses the microphone and pasting without asking.
+
+`spctl -a -vv macos/Swor.app` says `rejected`. That is expected for an app that isn't notarized and is why users have to clear the quarantine flag.
+
+### 4. Publish
+
+```bash
+git tag v1.0.0
+git push origin v1.0.0
+gh release create v1.0.0 \
+  src-tauri/target/release/bundle/dmg/Swor_1.0.0_aarch64.dmg \
+  --title "Swor 1.0.0" --notes-file <notes.md>
+```
+
+Put the changelog entry, the requirements, the `xattr` command from the [README](../../README.md#macos) and the SHA-256 in the notes.
+
+### 5. Test the download
+
+Download the DMG **with a browser** on a clean account or another Mac. Only then does it get the quarantine flag. A file copied from the build folder has none and proves nothing. Then follow the README step by step:
+
+1. Swor is blocked at first and opens after the `xattr` command.
+2. The first recording asks for the microphone, with the text from `Info.plist`.
+3. The first press of the shortcut explains the paste permission.
+4. The first paste asks to control System Events and the text arrives.
+5. Settings → Permissions shows all three as allowed. Refuse or remove one at a time and check that the page says so after switching back to Swor.
+
+---
+
+## What Ad-Hoc Signing Means
+
+`"signingIdentity": "-"` in `tauri.conf.json` makes Tauri sign the bundle without a certificate. Without that line it wouldn't sign the bundle at all and `Entitlements.plist` and the hardened runtime wouldn't apply.
+
+macOS ties permissions to the signature. An ad-hoc signature is different for every build, so users have to [allow pasting again](../../README.md#after-an-update-or-a-rebuild) after every update. Mention it in the release notes.
+
+---
+
+## Other Platforms
+
+Build on the platform you are building for. None of this has been tried with Swor.
+
+| Platform | Command | Output in `src-tauri/target/release/bundle/` |
+|----------|---------|--------|
+| macOS on Intel | `npm run tauri build` | `.app` and `.dmg` |
+| Windows | `npm run tauri build` | NSIS installer and `.msi` |
+| Linux | `npm run tauri build` | `.deb`, `.rpm` and `.AppImage` |
+
+- **Windows:** the NSIS installer has a language selector (`bundle.windows.nsis` in `tauri.conf.json`).
+- **Linux:** install the [system libraries Tauri needs](https://v2.tauri.app/start/prerequisites/#linux) first.
+
+`npm run build` type-checks and writes only the frontend to `dist/`. The Tauri build runs it for you. The result is not a usable web app.
 
 ---
 
@@ -51,11 +107,11 @@ Install the [system libraries Tauri needs](https://v2.tauri.app/start/prerequisi
 
 | Platform | Minimum | Set by |
 |----------|---------|--------|
-| macOS | 10.15 | `bundle.macOS.minimumSystemVersion` in `tauri.conf.json` |
+| macOS | 13.0 | `bundle.macOS.minimumSystemVersion` in `tauri.conf.json` |
 | Windows | 10 | The WebView2 runtime |
 | Linux | WebKitGTK 4.1 | Tauri 2 |
 
-These are configured values. Older systems have not been tested.
+These are configured values. The oldest systems have not been tested.
 
 ---
 
@@ -71,108 +127,10 @@ This also creates `android` and `ios` folders. Delete them: Swor is desktop only
 
 ---
 
-## Signing
+## If Signing Is Added Later
 
-### macOS
+**macOS:** needs an [Apple Developer Program](https://developer.apple.com/programs/) membership and a **Developer ID Application** certificate in the keychain. Set `APPLE_SIGNING_IDENTITY`, which replaces the identity in `tauri.conf.json`. For notarization also set `APPLE_ID`, `APPLE_PASSWORD` (an app-specific password) and `APPLE_TEAM_ID`. Tauri then signs and notarizes during the build. See [Tauri's macOS signing guide](https://v2.tauri.app/distribute/sign/macos/). The `xattr` step is then no longer needed and permissions survive updates.
 
-Distribution outside the App Store needs an [Apple Developer Program](https://developer.apple.com/programs/) membership and a **Developer ID Application** certificate. With the certificate in your keychain, set these before building:
+Swor uses private macOS APIs (`macOSPrivateApi` and one AppKit setter), so the Mac App Store is not a target.
 
-```bash
-export APPLE_SIGNING_IDENTITY="Developer ID Application: Your Name (TEAMID)"
-
-# For notarization
-export APPLE_ID="you@example.com"
-export APPLE_PASSWORD="app-specific-password"
-export APPLE_TEAM_ID="TEAMID"
-```
-
-In CI, where the keychain is empty, also set `APPLE_CERTIFICATE` (the exported `.p12`, base64-encoded) and `APPLE_CERTIFICATE_PASSWORD`. Tauri then signs and notarizes during the build. See [Tauri's macOS signing guide](https://v2.tauri.app/distribute/sign/macos/).
-
-Things to know:
-
-- macOS ties the paste permission to the code signature. An unsigned or ad-hoc signed build loses it on every rebuild.
-- `Info.plist` has no `NSAppleEventsUsageDescription` yet. Pasting controls System Events, so a signed build may be refused without a prompt. Test this before a release.
-- Swor uses private macOS APIs (`macOSPrivateApi` and one AppKit setter), so the Mac App Store is not a target.
-
-### Windows
-
-Get a code-signing certificate and configure it in `tauri.conf.json`:
-
-```json
-"bundle": {
-  "windows": {
-    "certificateThumbprint": "YOUR_CERT_THUMBPRINT",
-    "digestAlgorithm": "sha256",
-    "timestampUrl": "http://timestamp.digicert.com"
-  }
-}
-```
-
----
-
-## CI
-
-The repo has no workflows yet. A starting point for `.github/workflows/release.yml`:
-
-```yaml
-name: Release
-on:
-  push:
-    tags: ["v*"]
-
-jobs:
-  build:
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - runner: macos-latest
-            args: --target universal-apple-darwin
-          - runner: windows-latest
-          - runner: ubuntu-22.04
-    runs-on: ${{ matrix.runner }}
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with: { node-version: 22 }
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: ${{ runner.os == 'macOS' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
-      - name: Install Linux dependencies
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev \
-            librsvg2-dev patchelf
-      - run: npm ci
-      - run: npm run tauri build -- ${{ matrix.args }}
-        env:
-          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
-          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
-          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
-          APPLE_ID: ${{ secrets.APPLE_ID }}
-          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
-          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-```
-
-This workflow is an untested sketch. Keep signing secrets in the repository's Actions secrets, never in the repo.
-
----
-
-## Versioning
-
-The version is defined in three places. Keep them in sync:
-
-| File | Field |
-|------|-------|
-| `package.json` | `"version"` |
-| `src-tauri/tauri.conf.json` | `"version"` |
-| `src-tauri/Cargo.toml` | `version` |
-
-```bash
-npm version 1.2.0 --no-git-tag-version   # package.json and package-lock.json
-# Update tauri.conf.json and Cargo.toml by hand, then refresh Cargo.lock:
-cd src-tauri && cargo check
-```
-
-Commit the change as `chore: bump version to 1.2.0` and tag it `v1.2.0`.
+**Windows:** needs a code-signing certificate, set under `bundle.windows` in `tauri.conf.json`. See [Tauri's Windows signing guide](https://v2.tauri.app/distribute/sign/windows/).

@@ -63,7 +63,7 @@ All external API calls live in `src/services/`. Components and stores never call
 | **Export / Import** | `exportImportService.ts` | Settings and notes as JSON files, history as JSON or Markdown |
 | **Shortcut** | `shortcutService.ts` | Global shortcut registration + clipboard + paste simulation |
 | **Float Window** | `floatWindowService.ts` | Show/hide the volume-float window |
-| **Permissions** | `permissionService.ts` | macOS Accessibility permission: check and request |
+| **Permissions** | `permissionService.ts` | macOS permissions (microphone, pasting, System Events): check and request |
 | **App** | `appService.ts` | App version |
 | **HTTP Proxy** | `src/lib/http.ts` | Routes fetch calls through Rust in Tauri, through Vite proxy in browser. Every request has a time limit |
 
@@ -89,6 +89,7 @@ Detection: `window.__TAURI_INTERNALS__` or `window.__TAURI__`.
 | **Transcript** | `transcriptStore.ts` | No (session only) | Transcripts of this session, raw and clean |
 | **Settings** | `settingsStore.ts` | Yes (Tauri Store) | API keys, providers, models, preferences |
 | **Settings Modal** | `settingsModalStore.ts` | No | Open state and section |
+| **Shortcuts** | `shortcutStore.ts` | No | Why the system refused a shortcut |
 
 ### Persistence Pattern
 

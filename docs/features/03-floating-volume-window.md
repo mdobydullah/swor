@@ -400,6 +400,10 @@ while idle (`useAccessibilityPrompt`, called from `AppLayout`):
 |------------------------|-------------------------------------|
 | `getAccessibilityStatus()` | `check_accessibility_access() -> { granted, pane }` |
 | `requestAccessibilityAccess()` | `request_accessibility_access()`: asks macOS to prompt, opens the pane |
+| `getPermissions(startSystemEvents)` | `check_permissions(start_system_events)`: all three permissions, asks for none |
+| `requestMicrophoneAccess()` | none: opens the microphone and releases it at once |
+| `requestAutomationAccess()` | `request_automation_access()`: makes macOS ask, types nothing |
+| `openPrivacySettings(pane)` | `open_privacy_settings(pane)`: Microphone or Automation |
 
 **macOS 27.3 and later:** the pane is called "System & App Protection Override", apps may
 have to be added with +. Access can be limited to chosen apps. Plain
@@ -412,7 +416,22 @@ the `osascript` it starts. For a bundled app opened normally that is Swor. Under
 access to that app instead. Swor's own entry in the list then has no effect.
 
 **Automation is separate:** `osascript` also needs permission to control System Events.
-The check doesn't cover it; a refusal is reported by the float notice.
+The check before a recording doesn't cover it. A refusal is reported by the float notice and in
+Settings → Permissions.
+
+### Checking Permissions
+
+[Settings → Permissions](02-settings.md#permissions) shows all three at any time, also after the
+dialog was dismissed. The dialog and the notice about a failed paste point there.
+
+- **Microphone:** `AVCaptureDevice.authorizationStatus`.
+- **Pasting:** the same check as above. After an update Swor can be switched on in System Settings
+  and still have no access, because the entry belongs to the old signature.
+- **System Events:** `AEDeterminePermissionToAutomateTarget`, without asking. macOS attributes the
+  question to the responsible process, as it does for `osascript`, so both are about the same
+  permission. It only answers while System Events is running. The section starts that in the
+  background (it has no window) and shows "Checked when you paste" if there is still no answer. The
+  dot in the sidebar never starts it, so it can miss a refusal until the section is opened.
 
 ---
 
@@ -432,7 +451,7 @@ The check doesn't cover it; a refusal is reported by the float notice.
 
 - **Window border on macOS:** Mostly fixed with `clearColor` + `shadow: false`. May appear faintly on some macOS versions.
 - **Paste reliability:** Using osascript. If issues persist, next step is `CGEventPost` via `core-graphics` crate.
-- **Auto-stop threshold:** `SILENCE_THRESHOLD = 0.01` in audioRecorderService.ts may need tuning. Chunking uses it too.
+- **Auto-stop threshold:** `THRESHOLDS` in `src/lib/silence.ts`, chosen by the [sensitivity](00-recording-and-stt.md#sensitivity) setting, may need tuning. Chunking uses it too.
 - **Recording into another app after Swor was minimized** doesn't start reliably. It works while Swor is in the foreground or behind another app.
   - A cause that is fixed: the page wasn't allowed to call `unminimize()`, so the reroute above failed silently and the window stayed minimized. `hide_dock_icon()` now does it in Rust. Whether that solves the issue has not been confirmed in the app yet.
   - Ideas if it doesn't: handle the shortcut in Rust, move the recording pipeline into the float's webview or stop the window from miniaturizing at the `NSWindow` level.

@@ -19,7 +19,7 @@ POST {baseUrl}/chat/completions
 | Provider | Base URL | Default Model |
 |----------|----------|---------------|
 | **Groq** | `https://api.groq.com/openai/v1` | `openai/gpt-oss-120b` |
-| **OpenAI** | `https://api.openai.com/v1` | `gpt-4o-mini` |
+| **OpenAI** | `https://api.openai.com/v1` | `gpt-6-luna` |
 | **Custom** | User-defined endpoint, used exactly as entered | None. The user has to enter one |
 
 OpenAI and Groq each keep their own model choice (`intelligenceModels`), so switching provider loses nothing.
@@ -48,6 +48,8 @@ Dictation raises no notice for this. The reason is shown where cleanup is chosen
 ### Temperature
 
 Requests ask for a temperature of 0.3, unless the action has another [creativity](#action-options). Some models only take their default. When a 400 error says so (`isTemperatureRefused` in `src/lib/apiError.ts`), the same request is sent once more without a temperature. That provider, endpoint and model then get none until the app restarts. There is no list of such models. Any other error is reported as it is.
+
+`gpt-6-luna` at OpenAI thinks before it answers unless told not to and refuses a temperature while it does. Swor sends it `reasoning_effort: "none"` (`THINKS_BY_DEFAULT` in `llmService.ts`). Other models get no such field.
 
 ### Skip Condition
 
@@ -179,6 +181,6 @@ The original text is shown beside the result when the two differ.
 
 ## Intelligence Models
 
-The models to choose from come from the provider itself, see [Model Lists](02-settings.md#model-lists). New installs start with `openai/gpt-oss-120b` for Groq and `gpt-4o-mini` for OpenAI. Cleaning up text never asks for a list of models.
+The models to choose from come from the provider itself, see [Model Lists](02-settings.md#model-lists). New installs start with `openai/gpt-oss-120b` for Groq and `gpt-6-luna` for OpenAI. Cleaning up text never asks for a list of models.
 
 Groq shut down the models Swor offered before. Settings that still use one of those move to the replacement Groq recommends.

@@ -13,7 +13,7 @@ Settings opens as a centered modal dialog (not a full page). It uses a two-colum
 
 ### Left Sidebar (188px)
 
-Sections, grouped by spacing: Preferences / Transcription, Intelligence, Actions, Tones, Dictionary / Data, System / About. Settings opens on Preferences the first time, unless something links to another section. After that it opens on the last one used until the app restarts. Below 640px it becomes a row of icons.
+Sections, grouped by spacing: Preferences / Transcription, Intelligence, Actions, Tones, Dictionary / Data, System, Permissions (macOS only) / About. Settings opens on Preferences the first time, unless something links to another section. After that it opens on the last one used until the app restarts. Below 640px it becomes a row of icons.
 
 The dialog and navigation are in `src/pages/SettingsPage.tsx`; each section is a file in `src/pages/settings/`.
 
@@ -66,7 +66,7 @@ Each cloud provider shows:
 - **Model**: the model in use. Opens the [list of the provider's models](#model-lists)
 
 **Custom provider** shows three fields:
-- Endpoint URL, the exact base URL (placeholder: `https://api.openai.com/v1`)
+- Endpoint URL, the exact base URL (placeholder: `https://api.openai.com/v1`). For transcription, plain `http://` works for `localhost` and `127.0.0.1` only, see [API STT Endpoints](00-recording-and-stt.md#api-stt-endpoints)
 - API key (optional, can stay empty for a local server)
 - Model, required, chosen from the [endpoint's own list](#model-lists) or typed
 
@@ -146,11 +146,26 @@ For the buttons see [Export / Import](07-export-import.md). A line below the but
 
 **Implementation:** `useSystemSettings` hook in `src/hooks/useSystemSettings.ts` intercepts `onCloseRequested` and invokes the Rust `hide_dock_icon` command.
 
+### Permissions
+
+macOS only (`PermissionsSection.tsx`). What Swor needs from macOS, each with its state and one button:
+
+| Row | Permission | If it isn't granted |
+|-----|------------|---------------------|
+| Microphone | Microphone | Not asked yet: "Allow" makes macOS ask. Refused: opens System Settings |
+| Paste into other apps | Accessibility (macOS 27.3 and later: System & App Protection Override) | Opens System Settings, with the steps and what to do after an update |
+| Send ⌘V through System Events | Automation | Not asked yet: "Allow". Not known: "Test paste permission". Both make macOS ask and type nothing. Refused: opens System Settings |
+
+- The two for pasting say "Not needed" with "Copy to clipboard only".
+- The state is read when the section opens, when Swor gets the focus and after a button. Nothing is polled.
+- A dot on Settings in the sidebar and on Permissions marks something that is switched off and needed. A microphone macOS hasn't asked about yet is normal and gets no dot.
+- [How each state is found out](03-floating-volume-window.md#checking-permissions).
+
 ### About
 
 - App icon, name and version (`getVersion()` in the app, `package.json` in browser dev mode)
 - That Swor is free and open source and where keys, notes, audio and text go.
-- Credit for TinyASR, with a link
+- Credit for TinyASR, with a link. The licenses are in `THIRD-PARTY-NOTICES.md`, which is also in the app bundle
 
 ---
 

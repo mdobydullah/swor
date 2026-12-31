@@ -6,11 +6,10 @@ A built-in note-taking system with folder organization, a plain text editor and 
 
 ## Overview
 
-The Notes feature provides a three-panel layout:
+The Notes page has two columns:
 
-1. **Left panel**: Folder tree + notes list for the selected folder
-2. **Middle panel** (notes list): Scrollable list of notes in the selected folder
-3. **Right panel** (editor): Title + content editor with auto-save and voice input
+1. **Left**: the folder tree on top and the notes of the selected folder below
+2. **Right**: the editor with title, text, auto-save and voice input
 
 ---
 
@@ -137,7 +136,7 @@ Dropping a folder into its own descendant is blocked (`isDescendant` check).
 
 - **Title**: single-line input, auto-focuses on note creation
 - **Content**: `<textarea>` that grows with content
-- **Auto-save**: 400ms debounce after any title or content change
+- **Auto-save**: 400 ms after the last change to the title or text, both together. At once when a field loses the focus, another note opens or voice input arrives
 - **Last edited** timestamp shown in the header
 - **Bottom bar**: active engine (hidden in narrow windows), then a compact row with LanguageSelector, ToneSelector, ActionSelector and mic button (same components as Recording page)
 

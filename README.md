@@ -7,6 +7,11 @@
   </p>
 </div>
 
+<p align="center">
+  <img src="docs/assets/screenshot.png" width="800" alt="Swor's Record screen while dictating, split diagonally between the light and dark themes, with live transcript text above a control pill with a level meter and a timer. Placed on top is the separate floating pill, with a microphone button and the text: ⌥ D to dictate">
+  <br><sub>The pill on the right (enlarged here) is a separate window. It floats over the app you are typing in, starts dictation with the shortcut and can stay on screen between recordings.</sub>
+</p>
+
 Swor transcribes your voice, removes filler words, fixes errors and can rewrite the text in the tone you want. Built with Tauri 2, React and TypeScript.
 
 ## Features
@@ -25,13 +30,13 @@ Swor transcribes your voice, removes filler words, fixes errors and can rewrite 
 - **History:** search your last 100 transcripts or keep more. They are stored on your computer and can be exported as Markdown or JSON
 - **Themes:** light, dark or the system setting
 
-AI cleanup and tones need a provider with an API key or your own server, such as Ollama. Without one, your text stays as dictated.
+AI cleanup and tones need a provider with an API key or your own server, such as Ollama. The Text Cleanup action is selected from the start but does nothing until you set one up in **Settings → Intelligence**. Until then, your text stays as dictated.
 
 ## What Works Where
 
 | Engine | Needs a key | Works offline | Languages | What leaves your device |
 |--------|-------------|---------------|-----------|-------------------------|
-| On-device ([TinyASR](https://huggingface.co/TelegramMessenger/TinyASR), default) | No | Yes, after downloading a model (30 to 41 MB, plus 6 MB once) | [74 languages](docs/features/00-recording-and-stt.md#on-device-stt-tinyasr), including English, Spanish, Bangla, Hindi, Arabic and Chinese | Nothing |
+| On-device ([TinyASR](https://huggingface.co/TelegramMessenger/TinyASR), default) | No | Yes, after downloading a model (a download of 30 to 40 MB, plus 6 MB once) | [74 languages](docs/features/00-recording-and-stt.md#on-device-stt-tinyasr), including English, Spanish, Bangla, Hindi, Arabic and Chinese | Nothing |
 | OpenAI | Yes | No | What the model supports | Audio, to OpenAI |
 | Groq | Yes | No | What the model supports | Audio, to Groq |
 | Custom endpoint (not Ollama) | If your server asks for one | If the server runs on your computer | What the model supports | Audio, to the server you enter |
@@ -42,14 +47,62 @@ Ollama works for AI cleanup but not for transcription, because it doesn't read t
 
 | Platform | Status |
 |----------|--------|
-| macOS | Supported and tested |
-| Windows, Linux | Should build, but untested |
+| macOS 13 or later, Apple Silicon | Supported and tested. This is what 1.0.0 is released for |
+| macOS 13 or later, Intel | Build from source, untested |
+| Windows | Planned for 1.1.0. Until then build from source, untested |
+| Linux | Later. Until then build from source, untested |
 
 Swor is a desktop app. There is no mobile or web version.
 
 ## Install
 
-There are no releases yet, so build Swor from source. You need:
+### macOS
+
+**Requirements:** an Apple Silicon Mac (M1 or later) with macOS 13 or later. On an Intel Mac, [build from source](#build-from-source) (untested).
+
+1. Download the latest `.dmg` from [Releases](https://github.com/mdobydullah/swor/releases/latest).
+2. Open it and drag **Swor** into **Applications**.
+3. Swor is not signed with an Apple Developer ID or notarized by Apple, so macOS blocks it on first open, sometimes with a message that the app is damaged. Clear the download flag once in Terminal:
+
+   ```bash
+   xattr -dr com.apple.quarantine /Applications/Swor.app
+   ```
+
+4. Open Swor. Then open **Settings → Transcription** and download a model or enter an API key.
+
+That command removes the quarantine flag macOS puts on downloaded files. It changes nothing else. If you would rather not skip Apple's check, build Swor from source instead.
+
+Without Terminal, try to open Swor once, then open System Settings → Privacy & Security, scroll down and click **Open Anyway**. Apple describes this in [Safely open apps on your Mac](https://support.apple.com/en-us/102445). If macOS says the app is damaged, use the command.
+
+### What macOS asks for
+
+1. **Microphone:** at your first recording.
+2. **Pasting:** at your first press of the shortcut, Swor explains the permission and opens System Settings.
+3. **System Events:** at the first paste.
+
+See [macOS Permissions](#macos-permissions). You can check all three in **Settings → Permissions**.
+
+### Update
+
+Swor doesn't update itself or tell you about new versions. Quit it, download the new `.dmg`, replace the app in **Applications** and run the `xattr` command again. Your settings, notes, history and models stay.
+
+macOS then [asks for the permissions again](#after-an-update-or-a-rebuild).
+
+### Uninstall
+
+1. Turn off **Launch at login** in **Settings → System** and quit Swor.
+2. Move Swor from **Applications** to the Trash.
+3. Delete `~/Library/Application Support/app.swor.dictate`. It holds your settings, API keys, notes, history and downloaded models.
+4. If you deleted the app before step 1, also delete `~/Library/LaunchAgents/Swor.plist`.
+5. Take back the permissions in Terminal:
+
+   ```bash
+   tccutil reset All app.swor.dictate
+   ```
+
+### Build from source
+
+You need:
 
 - [Node.js](https://nodejs.org) 22 or later
 - [Rust](https://rustup.rs) 1.88 or later
@@ -67,7 +120,7 @@ npm run tauri dev
 npm run tauri build
 ```
 
-On first launch, open **Settings → Transcription** and download a model or enter an API key. The [Setup Guide](docs/core/01-setup.md) has more details and troubleshooting.
+The [Setup Guide](docs/core/01-setup.md) has more details and troubleshooting.
 
 ## macOS Permissions
 
@@ -77,7 +130,15 @@ On first launch, open **Settings → Transcription** and download a model or ent
 | Pasting into other apps | Swor presses ⌘V for you | Accessibility. On macOS 27.3 and later: System & App Protection Override |
 | Controlling System Events | Used to send ⌘V | Automation |
 
-Without the paste permission, Swor copies the text and you paste it yourself.
+**Settings → Permissions** shows which of these macOS has granted and takes you to the right place to allow the rest. Without the paste permission, Swor copies the text and you paste it yourself.
+
+### After an update or a rebuild
+
+Swor isn't signed with an Apple Developer ID, so macOS treats every new version as a different app. That also goes for every build you make from source. It may ask for the microphone and System Events again. The paste permission is the confusing one: Swor still looks switched on in System Settings, but that no longer counts. Remove Swor from the list and add it again or let macOS forget the old entry:
+
+```bash
+tccutil reset Accessibility app.swor.dictate
+```
 
 When you run `npm run tauri dev`, macOS gives these permissions to the terminal or IDE that started Swor. Allow that app instead.
 
@@ -113,7 +174,7 @@ When you run `npm run tauri dev`, macOS gives these permissions to the terminal 
 | [Overview](docs/core/00-overview.md) | Tech stack, project structure |
 | [Setup](docs/core/01-setup.md) | Prerequisites, run, checks, troubleshooting |
 | [Architecture](docs/core/02-architecture.md) | Pipelines, services, stores, data flow |
-| [Build & Publish](docs/core/03-build-and-publish.md) | Production builds, signing, CI |
+| [Build & Publish](docs/core/03-build-and-publish.md) | Production builds, releases, signing |
 | [Recording & STT](docs/features/00-recording-and-stt.md) | Audio recording, chunking, transcription engines |
 | [AI Text Cleanup](docs/features/01-ai-text-cleanup.md) | Cleanup, tones, actions, error messages |
 | [Settings](docs/features/02-settings.md) | Settings sections, provider configuration |
@@ -122,7 +183,11 @@ When you run `npm run tauri dev`, macOS gives these permissions to the terminal 
 | [Multi-Language](docs/features/05-multi-language.md) | Language list, custom codes, status per engine |
 | [Notes](docs/features/06-notes.md) | Notes, folders, voice input |
 | [Export / Import](docs/features/07-export-import.md) | Settings, notes and history as files |
+| [Dictionary](docs/features/08-dictionary.md) | Terms, replacements, hints for speech models |
+| [History](docs/features/09-history.md) | Search, limit, export |
 | [Code Style](docs/contributing/00-code-style.md) | Conventions, constraints, patterns |
+
+Changes in each version are in the [Changelog](CHANGELOG.md).
 
 ## Contributing
 
@@ -130,7 +195,7 @@ Contributions are welcome. Read [CONTRIBUTING.md](CONTRIBUTING.md) first.
 
 ## License
 
-[MIT](LICENSE)
+[MIT](LICENSE). The licenses of the speech engine and other included work are in [Third-Party Notices](THIRD-PARTY-NOTICES.md).
 
 ## Acknowledgments
 

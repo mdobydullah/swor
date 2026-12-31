@@ -11,7 +11,7 @@ Swor supports multiple STT (speech-to-text) providers. Users choose their provid
 | Provider | Engine | Cost | Best For |
 |----------|--------|------|----------|
 | **On-device** | TinyASR (Zipformer, runs in the Rust process) | Free | Offline use, privacy. The default for new installs. Runs only in the desktop app |
-| **OpenAI** | gpt-4o-mini-transcribe | Pay per minute | Best accuracy |
+| **OpenAI** | gpt-transcribe | Pay per minute | Best accuracy |
 | **Groq** | Whisper Large v3 Turbo | Free tier | Fast, accurate. The default in browser dev mode |
 | **Custom** | Any endpoint with an OpenAI-compatible `/audio/transcriptions` | Varies | Self-hosted Whisper servers. [Ollama doesn't work](#ollama) |
 
@@ -43,15 +43,17 @@ interface STTConfig {
 | Groq | `POST https://api.groq.com/openai/v1/audio/transcriptions` |
 | Custom | `POST {customEndpoint}/audio/transcriptions` |
 
+A custom endpoint on another computer needs `https://`. Swor sends audio through the Tauri http plugin, whose scope in `src-tauri/capabilities/default.json` allows plain `http://` for `localhost` and `127.0.0.1` only. For any other `http://` address `describeSTTProblem` says so before recording starts and Settings shows it below the field. Text cleanup doesn't go through that plugin, so there an `http://` address on the local network works.
+
 A custom endpoint is the exact base URL, as for cleanup. It usually ends in `/v1`. Older versions added `/v1` when it was missing, so an endpoint saved or exported by one gets it once, unless it already has a version in its path.
 
-Audio only ever goes to the selected provider. `transcribeChunk` gets its URL, key and model from `resolveProvider` (`src/lib/providerSetup.ts`), as [text cleanup](01-ai-text-cleanup.md#when-cleanup-is-not-set-up) does. It rejects without sending anything when a cloud key is missing, a custom endpoint is blank, not a full `http://` or `https://` URL or a local [Ollama](#ollama) or a custom endpoint has no model. `describeSTTProblem(config, models)` gives the reason up front, including a [language](05-multi-language.md#status-per-engine) the engine can't handle; the Record page, Notes and quick record check it before recording starts.
+Audio only ever goes to the selected provider. `transcribeChunk` gets its URL, key and model from `resolveProvider` (`src/lib/providerSetup.ts`), as [text cleanup](01-ai-text-cleanup.md#when-cleanup-is-not-set-up) does. It rejects without sending anything when a cloud key is missing, a custom endpoint is blank, not a full `http://` or `https://` URL or a local [Ollama](#ollama), plain `http://` to another computer or a custom endpoint has no model. `describeSTTProblem(config, models)` gives the reason up front, including a [language](05-multi-language.md#status-per-engine) the engine can't handle; the Record page, Notes and quick record check it before recording starts.
 
 All use the same OpenAI-compatible multipart form format:
 
 ```
 FormData:
-  file: audio blob (filename: "audio.webm")
+  file: audio blob (filename: "audio.mp4" for MP4 recordings, which macOS usually makes, else "audio.webm")
   model: <model name>
   language: <code> (omitted for auto-detect; custom codes are sent as they are)
   prompt: <dictionary terms> (omitted without terms)
@@ -59,6 +61,8 @@ FormData:
 Headers:
   Authorization: Bearer <api-key>
 ```
+
+`gpt-transcribe` differs from the older models, according to [OpenAI's API reference](https://developers.openai.com/api/reference/resources/audio/subresources/transcriptions/methods/create): it takes `languages[]` instead of `language` and answers with `response_format: "json"` only. `doTranscribe` handles both.
 
 ### Ollama
 
@@ -70,7 +74,7 @@ Ollama works for [text cleanup](01-ai-text-cleanup.md).
 
 ### STT Models
 
-The models to choose from come from the provider itself, see [Model Lists](02-settings.md#model-lists). New installs start with `gpt-4o-mini-transcribe` for OpenAI and `whisper-large-v3-turbo` for Groq. Recording never asks for a list of models.
+The models to choose from come from the provider itself, see [Model Lists](02-settings.md#model-lists). New installs start with `gpt-transcribe` for OpenAI and `whisper-large-v3-turbo` for Groq. Recording never asks for a list of models.
 
 ---
 
@@ -86,7 +90,7 @@ Provider `"local"` transcribes inside the Tauri process with [TinyASR](https://h
 
 **Models** are downloaded on demand from Settings → Transcription → On-device, into `<app data>/models/tinyasr/`. Downloads are pinned to a Hugging Face revision and verified by SHA-256, then unpacked (TinyASR reads uncompressed files only).
 
-All 38 packs published at that revision are offered. They cover 74 languages, 30 to 41 MB per pack. The catalog with sizes and hashes is `src-tauri/src/commands/asr_packs.rs`. How well each pack transcribes hasn't been checked by Swor.
+All 38 packs published at that revision are offered. They cover 74 languages. The download is 30 to 40 MB per pack. It is compressed, so an installed pack takes more space. The catalog with sizes and hashes is `src-tauri/src/commands/asr_packs.rs`. How well each pack transcribes hasn't been checked by Swor.
 
 The first download also fetches Silero VAD and the tinylid language-ID model (~6 MB together). When the pinned revision changes, sizes and hashes have to come from that revision's file list on Hugging Face (`/api/models/TelegramMessenger/TinyASR/tree/<revision>/models`).
 
