@@ -45,6 +45,10 @@ Dictation raises no notice for this. The reason is shown where cleanup is chosen
 - **Action picker** (Record and Notes), while an action is selected: a warning icon on the button, the reason and a link to Settings in the menu
 - **Transcript page:** a callout. The reason also appears next to the tone buttons when one is clicked
 
+### Temperature
+
+Requests ask for a temperature of 0.3. Some models only take their default. When a 400 error says so (`isTemperatureRefused` in `src/lib/apiError.ts`), the same request is sent once more without a temperature. That provider, endpoint and model then get none until the app restarts. There is no list of such models. Any other error is reported as it is.
+
 ### Skip Condition
 
 If raw text is **under 5 words**, the cleanup API call is skipped entirely and the raw text is used as is.

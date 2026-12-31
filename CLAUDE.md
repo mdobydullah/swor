@@ -39,12 +39,13 @@ See [docs/core/00-overview.md](docs/core/00-overview.md) for the full tech stack
 | LLM | `src/services/llmService.ts` | Text cleanup via any OpenAI-compatible API |
 | Models | `src/services/modelService.ts` | A provider's own model list, for Settings only. Never add a list to a component: the offline fallback and the defaults are in `src/lib/fallbackModels.ts` |
 | Audio | `src/services/audioRecorderService.ts` | MediaRecorder + chunking + volume levels |
+| Microphone | `src/services/microphoneService.ts` | The only caller of `getUserMedia`: chosen device, fallback to the system default, device list |
 | Storage | `src/services/storageService.ts` | History read/write (Tauri Store) |
 | Shortcut | `src/services/shortcutService.ts` | Global shortcut + clipboard + paste. Key names and capture are in `src/lib/shortcut.ts` |
 | Float | `src/services/floatWindowService.ts` | Volume-float window show/hide |
 | Permissions | `src/services/permissionService.ts` | macOS Accessibility permission: check and request |
 | HTTP | `src/lib/http.ts` | CORS proxy (Rust in Tauri, Vite proxy in browser) and `withTimeout` |
-| Export/Import | `src/services/exportImportService.ts` | Settings & notes export (JSON) / import with native file dialogs. Fields and their checks are in `src/lib/settingsSchema.ts`, old formats in `src/lib/settingsMigration.ts` |
+| Export/Import | `src/services/exportImportService.ts` | Settings & notes export (JSON) / import, history export, with native file dialogs. Fields and their checks are in `src/lib/settingsSchema.ts`, old formats in `src/lib/settingsMigration.ts` |
 | Notes Storage | `src/services/notesStorageService.ts` | Notes & folders CRUD (Tauri Store + localStorage fallback) |
 
 ---

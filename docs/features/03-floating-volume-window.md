@@ -20,11 +20,12 @@ The floating volume window is a small always-on-top pill that appears during qui
    invisible, click-through, floating-level overlay so WebKit cannot suspend it
 7. showVolumeFloat(): show + position the pill window
 8. Start MediaRecorder; audio chunks are transcribed in parallel
-9. User presses the shortcut again (or 3s silence auto-stops). The last chunk is
+9. User presses the shortcut again (or silence auto-stops, after 3s unless changed). The last chunk is
    included, unless nothing was heard since the previous one
 10. Float shows the processing state
 11. All chunks joined -> LLM cleanup
 12. Route the result by target:
+    - "Copy to clipboard only" -> clipboard.writeText(), whatever the target
     - Self  -> hideVolumeFloat() + insert text directly into the focused field
                (native value setter + input event; no clipboard, no Cmd+V)
     - External -> copyAndPaste(): clipboard.writeText() then hide_and_paste()
@@ -48,12 +49,32 @@ Every way a session can end (success, failure, cancel, silence) goes through
 | Paste refused or no field focused in Swor | text stays on the clipboard | info: press Cmd/Ctrl+V and why |
 | Clipboard write failed | nothing | error (and whether History has the text) |
 | AI cleanup action failed | text as it was before that action | info: the reason |
+| "Copy to clipboard only" | text is on the clipboard | info: press Cmd/Ctrl+V |
+| Chosen microphone not connected | as usual | [which one is used](00-recording-and-stt.md#microphone), added to the above |
 | Nothing said | nothing | none |
 
 Failed chunks never leave placeholder text in the document. The notice appears in
 the float and in the main window (`QuickRecordNotice`) until dismissed or the next
 quick record. The main window's copy is set only after pasting is over and never
 takes focus, so it can't disturb a paste. A normal successful paste shows nothing.
+
+### After dictating
+
+Settings → Preferences decides what happens to the text:
+
+- **Paste into the active app** (default). "Add after the text" adds a space or a new line to
+  what is pasted, also in Swor's own fields. If pasting fails, the clipboard has the text with it.
+- **Copy to clipboard only.** No key is pressed, so no Accessibility permission is needed or
+  asked for. Nothing is added to the text and the clipboard isn't restored.
+
+History keeps the text without the addition.
+
+### Stopping after silence
+
+Quick record stops after 2, 3, 5 or 10 seconds without sound (default 3), checked twice a
+second. With Off only the shortcut or the float stops it. There is no maximum duration: a
+recording that is left running goes on. A silent stretch is not split into chunks, so hours of
+silence become one large upload that a service may refuse.
 
 ### Paste target: self vs external ("paste at origin")
 
@@ -144,7 +165,7 @@ The float window is a **standalone HTML page** (`volume-float.html`) with **vani
 | State | Mark | Middle | Controls |
 |-------|------|--------|----------|
 | **Idle** (always-show only) | Mic button, starts a recording | The configured shortcut, "to dictate" | None |
-| **Recording** | Red dot | Scrolling level history, timer | Pause, **Stop and paste** (solid), Discard |
+| **Recording** | Red dot | Scrolling level history, timer | Pause, **Stop and paste** (solid; "Stop and copy" with copy only), Discard |
 | **Paused** | Amber pause icon | Frozen, dimmed history, timer | Resume (amber), Stop and paste, Discard |
 | **Processing** | Spinner | "Transcribing", final time | None |
 | **Notice** | Red alert / blue clipboard icon | The whole message | Dismiss (a click anywhere works) |
@@ -187,7 +208,7 @@ The names and payload types live in `services/floatWindowService.ts` (`FloatEven
 |-------|---------|---------|
 | `recording-status` | `{ status: "idle" \| "recording" \| "paused" \| "processing" }` | Switch state (closes an open notice) |
 | `volume-level` | `{ level: number, elapsed: number }` | Level history + timer, 10 per second |
-| `float-config` | `{ bg, opacity, textColor, shortcut: string[], alwaysShow }` | Appearance, shortcut hint, what to do after a notice |
+| `float-config` | `{ bg, opacity, textColor, shortcut: string[], alwaysShow, pastes }` | Appearance, shortcut hint, what to do after a notice, name of the stop button |
 | `float-notice` | `{ kind: "error" \| "info", message: string }` | Show a notice |
 
 ### Rust -> Float
@@ -203,7 +224,7 @@ The names and payload types live in `services/floatWindowService.ts` (`FloatEven
 | `float-ready` | Page loaded: asks for the current config and status |
 | `start-recording` | Mic button in the idle state |
 | `pause-recording` / `resume-recording` | |
-| `stop-recording` | Stop and paste |
+| `stop-recording` | Stop and paste or copy |
 | `cancel-recording` | Discard |
 
 ---
@@ -316,6 +337,7 @@ while idle (`useAccessibilityPrompt`, called from `AppLayout`):
 
 | Permission | User already told (`accessibilityExplained`) | Result |
 |------------|----------------------------------------------|--------|
+| Not needed: "Copy to clipboard only" | any | Records. No check, no dialog |
 | Granted | any | Records. No dialog |
 | Missing | no | Doesn't record. Brings the main window forward and shows `AccessibilityDialog` |
 | Missing | yes | Records. The paste fails, the text stays on the clipboard, the float notice says why |

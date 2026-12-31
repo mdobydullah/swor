@@ -1,12 +1,12 @@
 # Export / Import
 
-Export and import settings and notes from **Settings → Data** section.
+Export and import settings and notes and export history from the **Settings → Data** section.
 
 ---
 
 ## Overview
 
-Manual export and import of JSON files, with native file dialogs. There is no cloud sync.
+Manual export and import of files, with native file dialogs. There is no cloud sync.
 
 ---
 
@@ -18,6 +18,7 @@ Manual export and import of JSON files, with native file dialogs. There is no cl
 |----------|---------|-------------|
 | `exportSettings()` | `Promise<boolean>` | Export all settings as JSON via save dialog |
 | `importSettings()` | `Promise<{ success, skipped?, error? }>` | Check each setting in the file and apply the valid ones in one batch. `skipped` tells the user what was left out |
+| `exportHistory(format)` | `Promise<boolean>` | Save all transcripts, newest first, as `"json"` or `"markdown"` |
 | `exportNotes()` | `Promise<boolean>` | Export all folders + notes as JSON via save dialog |
 | `importNotes()` | `Promise<{ success, imported?, error? }>` | Merge notes from JSON (skip duplicates by ID) |
 
@@ -47,7 +48,7 @@ Manual export and import of JSON files, with native file dialogs. There is no cl
 }
 ```
 
-Includes every setting in `settingsStore` except those in `NOT_EXPORTED` in `src/lib/settingsSchema.ts` (`accessibilityExplained`, which belongs to one computer). A new setting is exported by itself and needs an entry in `FIELDS` there to compile.
+Includes every setting in `settingsStore` except those in `NOT_EXPORTED` in `src/lib/settingsSchema.ts` (`accessibilityExplained` and `microphone`, which belong to one computer: a microphone's id means nothing on another). Importing keeps the current microphone. A new setting is exported by itself and needs an entry in `FIELDS` there to compile.
 
 **Warning:** API keys are included in the export as plain text. Users should not share these files publicly.
 
@@ -68,6 +69,21 @@ Includes every setting in `settingsStore` except those in `NOT_EXPORTED` in `src
 ```
 
 Note content is stored as plain text (supports markdown). Folder hierarchy is preserved via `parentId`.
+
+### History (`swor-history-YYYY-MM-DD.json` or `.md`)
+
+```json
+{
+  "_type": "swor-history",
+  "_version": 1,
+  "exportedAt": "2026-03-16T...",
+  "transcripts": [
+    { "id": "...", "createdAt": "...", "durationSeconds": 12, "language": "en", "toneMode": "none", "rawText": "...", "cleanText": "...", "wordCount": 9 }
+  ]
+}
+```
+
+JSON has every stored field. Markdown is for reading: a heading with the date, then the duration, language and tone and the final text. History can't be imported.
 
 ---
 
@@ -100,6 +116,7 @@ Note content is stored as plain text (supports markdown). Folder hierarchy is pr
    - `languages`: entries with an invalid or repeated code are dropped. If the file has no usable list (such as an older export), the current list stays and the file's default language is added to it
    - `tones`: entries without a usable id or name are dropped, long texts are cut, repeated names get a number and missing built-in tones are added. The id `none` and the name "No tone" are reserved
    - `aiActions`: incomplete and repeated entries are dropped
+   - `historyLimit`: not applied if it would remove stored transcripts. The result says so
    - A `defaultToneMode` that isn't in the list is kept. Preferences and the tone menu name the tone used instead
 5. Apply the rest in a single `useSettingsStore.setState()`
 6. Sync theme to `next-themes` (it manages its own state outside Zustand)
@@ -126,6 +143,7 @@ Located in `src/pages/settings/DataSection.tsx`.
 |--------|--------|
 | Export settings | Save dialog → `swor-settings-YYYY-MM-DD.json` |
 | Import settings | Open dialog → validate → apply |
+| Export history: Markdown or JSON | Save dialog → `swor-history-YYYY-MM-DD.md` or `.json` |
 | Export notes | Save dialog → `swor-notes-YYYY-MM-DD.json` |
 | Import notes | Open dialog → validate → merge |
 

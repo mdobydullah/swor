@@ -13,13 +13,14 @@ Swor transcribes your voice, removes filler words, fixes errors and can rewrite 
 
 - **On-device transcription:** works offline after a one-time model download, with no account and no API key
 - **Bring your own keys:** or use OpenAI, Groq or any OpenAI-compatible endpoint
-- **Quick record:** press a global shortcut (`Alt+D`, Option+D on macOS) in any app, speak and the text is pasted where your cursor was
+- **Quick record:** press a global shortcut (`Alt+D`, Option+D on macOS) in any app, speak and the text is pasted where your cursor was. It can also stay on the clipboard only
+- **Microphone:** use the system default or choose one, with a level to check that it works
 - **Floating pill:** a small always-on-top window shows the recording and has pause, stop and discard buttons
 - **AI cleanup:** removes filler words, fixes errors and adds punctuation. You can edit the prompt or add your own actions
 - **Tones:** Casual, Formal, Email, SMS, Pure Bangla, To English, Expand and Simplify. Edit them or add your own. Swor starts with No tone, which keeps your own style
-- **Languages:** starts with English. Add any language Whisper accepts or a custom code
+- **Languages:** starts with English. Add any language Whisper or the on-device models know or a custom code
 - **Notes:** write or dictate notes and sort them into folders
-- **History:** search your last 100 transcripts, stored on your computer
+- **History:** search your last 100 transcripts or keep more. They are stored on your computer and can be exported as Markdown or JSON
 - **Themes:** light, dark or the system setting
 
 AI cleanup and tones need a provider with an API key or your own server, such as Ollama. Without one, your text stays as dictated.
@@ -28,7 +29,7 @@ AI cleanup and tones need a provider with an API key or your own server, such as
 
 | Engine | Needs a key | Works offline | Languages | What leaves your device |
 |--------|-------------|---------------|-----------|-------------------------|
-| On-device ([TinyASR](https://huggingface.co/TelegramMessenger/TinyASR), default) | No | Yes, after downloading a model (32 to 36 MB, plus 6 MB once) | English, Spanish, Italian, Portuguese and Bangla | Nothing |
+| On-device ([TinyASR](https://huggingface.co/TelegramMessenger/TinyASR), default) | No | Yes, after downloading a model (30 to 41 MB, plus 6 MB once) | [74 languages](docs/features/00-recording-and-stt.md#on-device-stt-tinyasr), including English, Spanish, Bangla, Hindi, Arabic and Chinese | Nothing |
 | OpenAI | Yes | No | What the model supports | Audio, to OpenAI |
 | Groq | Yes | No | What the model supports | Audio, to Groq |
 | Custom endpoint (not Ollama) | If your server asks for one | If the server runs on your computer | What the model supports | Audio, to the server you enter |
@@ -118,7 +119,7 @@ When you run `npm run tauri dev`, macOS gives these permissions to the terminal 
 | [Theming](docs/features/04-theming.md) | Light and dark mode, design tokens, components |
 | [Multi-Language](docs/features/05-multi-language.md) | Language list, custom codes, status per engine |
 | [Notes](docs/features/06-notes.md) | Notes, folders, voice input |
-| [Export / Import](docs/features/07-export-import.md) | Settings and notes as JSON files |
+| [Export / Import](docs/features/07-export-import.md) | Settings, notes and history as files |
 | [Code Style](docs/contributing/00-code-style.md) | Conventions, constraints, patterns |
 
 ## Contributing

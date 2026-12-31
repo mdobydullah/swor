@@ -32,7 +32,10 @@ The dialog and navigation are in `src/pages/SettingsPage.tsx`; each section is a
 | Dictation Shortcut | Keyboard badge + "Change" button | `dictationShortcut` |
 | Always show (floating widget) | Toggle | `alwaysShowFloatWidget` |
 | Background, opacity and text color (floating widget) | Swatches and slider | `floatWidgetBg`, `floatWidgetOpacity`, `floatWidgetTextColor` |
-| Keep transcription in clipboard | Toggle | `keepInClipboard` |
+| Stop after silence | Dropdown: Off / 2 / 3 / 5 / 10 seconds | `silenceStop` |
+| After dictating | Dropdown: Paste into the active app / Copy to clipboard only | `afterDictation` |
+| Add after the text | Dropdown: Nothing / A space / A new line, only when pasting | `textEnding` |
+| Keep transcription in clipboard | Toggle, only when pasting | `keepInClipboard` |
 | Auto-save to history | Toggle, for shortcut recordings only | `autoSaveHistory` |
 
 **Languages:** "Add language" searches the catalog by English name, native name or code and ends with a custom code option. Reordering uses the same up and down buttons as Actions and Tones. The last language can't be removed. Removing the default language leaves it selected with a warning, because Swor doesn't change what the user dictates in by itself. See [Multi-Language Support](05-multi-language.md).
@@ -40,6 +43,10 @@ The dialog and navigation are in `src/pages/SettingsPage.tsx`; each section is a
 **Defaults:** the default language and tone apply when the app launches and as soon as they are changed here. Otherwise the last choice on the Record screen or in Notes stays. If the default tone is turned off or deleted, a warning names the tone used instead.
 
 **Keep transcription in clipboard:** when off, the text the user had copied is put back one second after pasting. The dictated text stays on the clipboard if pasting failed, if there was no text to put back (such as a copied image) or if the user copied something else in the meantime.
+
+**Dictated text** (After dictating and the rows below it) is about shortcut recordings only. Record and Notes don't use it. See [After dictating](03-floating-volume-window.md#after-dictating).
+
+**Stop after silence** is about shortcut recordings too. Silence is anything below the recorder's [threshold](00-recording-and-stt.md#audiorecorderservicets), also before the first word. Paused time doesn't count. With Off there is no time limit.
 
 **Shortcut customization:** "Change" waits for a function key or a key together with a modifier, then "Save" stores it. On macOS, Command and Control are different keys. If the system refuses the shortcut, a warning below it says why. "Reset" restores the default, `Alt+D` (Option+D on macOS).
 
@@ -49,7 +56,7 @@ Description: "Choose how Swor transcribes your voice"
 
 **Provider pills:** On-device | OpenAI | Groq | Custom
 
-On-device lists the models with their size and a download or delete button. Models for the user's languages come first. After a download, the row offers to add the model's languages that aren't in the user's list.
+On-device lists the installed models, then what the user's languages still need. "Show all languages" opens a list of [every model](00-recording-and-stt.md#on-device-stt-tinyasr), searchable by any name of its languages. Choosing one downloads it. After a download, the row offers to add the model's languages that aren't in the user's list.
 
 Each cloud provider shows:
 - **API Key input**: password field with show/hide toggle, "Get key ->" link
@@ -104,12 +111,21 @@ The [writing styles](01-ai-text-cleanup.md#tones) an action can apply, stored in
 
 ### Data
 
-See [Export / Import](07-export-import.md). A line below the buttons says that settings, API keys, notes and history are stored on this device.
+| Setting | Control | Store Field |
+|---------|---------|-------------|
+| Keep history | Dropdown: Last 100 (default) / Last 1,000 / Everything | `historyLimit` |
+
+Older transcripts are removed when a new one is saved. If a lower limit would remove some that are stored, a dialog says how many and asks first. The History page says when the limit is reached.
+
+History is one array in `history.json`. Every save rewrites the file. With transcripts of about 100 words, 1,000 take 1.5 MB and 10,000 take 15 MB, which a release build reads and writes in tens of milliseconds. The History page shows 100 at a time.
+
+For the buttons see [Export / Import](07-export-import.md). A line below the buttons says that settings, API keys, notes and history are stored on this device.
 
 ### System
 
 | Setting | Control | Store Field | Purpose |
 |---------|---------|-------------|---------|
+| Microphone | Dropdown with a live level | `microphone` | The [microphone](00-recording-and-stt.md#microphone) for every recording. One that is missing stays selected as "Not connected" |
 | Launch at login | Toggle | `launchAtLogin` | Creates/removes macOS LaunchAgent via `tauri-plugin-autostart` |
 | Run in background | Toggle | `runInBackground` | Closing the window hides to menu bar instead of quitting. Minimizing always hides to the menu bar, whatever this says, see [Minimize handling](03-floating-volume-window.md#minimize-handling) |
 
@@ -141,6 +157,9 @@ interface Settings {
   tones: Tone[]
   theme: "dark" | "light" | "system"
   dictationShortcut: string
+  silenceStop: 0 | 2 | 3 | 5 | 10  // seconds, 0 is off
+  afterDictation: "paste" | "copy"
+  textEnding: "none" | "space" | "newline"
   accessibilityExplained: boolean  // internal, never exported
   alwaysShowFloatWidget: boolean
   floatWidgetBg: string
@@ -167,6 +186,8 @@ interface Settings {
   customIntelligenceModel: string
 
   // System
+  microphone: { deviceId: string; label: string } | null  // never exported
+  historyLimit: 100 | 1000 | "all"
   launchAtLogin: boolean
   runInBackground: boolean
 }
@@ -191,5 +212,5 @@ Settings from older versions are brought to this shape when they are loaded or i
 
 - Every setting is a `SettingsRow`: label and help on the left, control on the right. Related rows share a `SettingsGroup`.
 - Transcription and Intelligence share `ProviderFields.tsx` (key, custom endpoint) and `ModelField.tsx` (model picker). Only Intelligence shows its Ollama helper.
-- The model picker and "Add language" share `SearchList`: the search field keeps the focus and the arrow keys move through the list.
+- The model picker, "Add language" and the list of on-device models share `SearchList`: the search field keeps the focus and the arrow keys move through the list.
 - Deleting an action, a tone or an on-device model asks for confirmation.

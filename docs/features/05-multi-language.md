@@ -12,7 +12,7 @@ The transcription engine never changes the list. It only decides what each langu
 
 | What | Where |
 |------|-------|
-| Catalog: the 99 languages Whisper accepts, with English and native names and RTL flag | `src/lib/languageCatalog.ts` |
+| Catalog: the 100 languages Whisper accepts and three only on-device models know, with English and native names and RTL flag | `src/lib/languageCatalog.ts` |
 | Everything that reads it: names, search, custom codes, engine status | `src/lib/languages.ts` |
 | The user's languages | `languages` in `settingsStore`, exported and imported with the other settings |
 
@@ -26,7 +26,7 @@ interface SavedLanguage {
 - `"auto"` is a setting, not a language. It is never in the list.
 - The list is never empty: the last language can't be removed.
 - Settings saved before this field existed get English and Bangla (`LEGACY_LANGUAGES`), which is what everyone could choose then. The persisted version is unchanged.
-- Codes are Whisper's own: ISO 639-1, except `haw` and `jw` (Javanese, `jv` in ISO). Cantonese (`yue`) is left out because only large-v3 models know it; it can be added as a custom code.
+- Codes are Whisper's own: ISO 639-1, except `haw` and `jw` (Javanese, `jv` in ISO). Cantonese is `yue`, which only the large-v3 Whisper models know. Kurdish (`ku`), Kyrgyz (`ky`) and Odia (`or`) are for on-device models: Whisper doesn't know them.
 
 ### Custom codes
 
@@ -77,6 +77,6 @@ Phrases Whisper invents for silence are dropped from silent chunks, only in the 
 
 ## Adding to the catalog
 
-To make a language available on-device instead, add a model pack: see [On-device STT](00-recording-and-stt.md#on-device-stt-tinyasr).
+Every on-device model TinyASR publishes is already offered: see [On-device STT](00-recording-and-stt.md#on-device-stt-tinyasr).
 
 Add a row to `src/lib/languageCatalog.ts`, in order of English name. If the native name is uncertain, use the English one.

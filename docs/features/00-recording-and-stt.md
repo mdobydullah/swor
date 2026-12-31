@@ -84,16 +84,25 @@ Provider `"local"` transcribes inside the Tauri process with [TinyASR](https://h
 
 **Models** are downloaded on demand from Settings → Transcription → On-device, into `<app data>/models/tinyasr/`. Downloads are pinned to a Hugging Face revision and verified by SHA-256, then unpacked (TinyASR reads uncompressed files only).
 
-| Pack | Languages | Download |
-|------|-----------|----------|
-| `bn` | Bangla | ~36 MB |
-| `en-es-it-pt` | English, Spanish, Italian, Portuguese | ~32 MB |
+All 38 packs published at that revision are offered. They cover 74 languages, 30 to 41 MB per pack. The catalog with sizes and hashes is `src-tauri/src/commands/asr_packs.rs`. How well each pack transcribes hasn't been checked by Swor.
 
-The first download also fetches Silero VAD and the tinylid language-ID model (~6 MB together). To offer another pack, add a row to the catalog in `asr.rs`.
+The first download also fetches Silero VAD and the tinylid language-ID model (~6 MB together). When the pinned revision changes, sizes and hashes have to come from that revision's file list on Hugging Face (`/api/models/TelegramMessenger/TinyASR/tree/<revision>/models`).
+
+**Languages in several packs:** the first installed pack in the catalog's order is used, whatever else is installed. Only three languages are shared:
+
+| Language | Order of preference |
+|----------|---------------------|
+| Bangla | `bn` (made for Bangla alone), `gu-bn-pa-si-or-as` |
+| Persian | `fa` (made for Persian alone), `en-fa` |
+| English | `en-ru-uk` (what upstream uses and measures its English with), `en-es-it-pt`, `en-km`, `en-fa` |
+
+**What the app suggests** (`suggestPacks` in `src/lib/languages.ts`): as few packs as cover those of the user's languages that have no installed pack. Between equals the order above decides. For English alone that is `en-ru-uk`, for English and Spanish `en-es-it-pt`.
+
+**Variants:** Kurdish (`ku`) is Kurmanji or Sorani, whichever tinylid hears, also when Kurdish is chosen as the language. Norwegian Nynorsk (`nn`) uses the Nynorsk spelling of the Norwegian pack. Chinese is written in simplified, Serbian in Cyrillic and Uzbek in Latin letters.
 
 **Language:** TinyASR recognises exactly one language per chunk. With a fixed language the matching installed pack is used. With `auto`, the frontend sends all of the user's languages as candidates (`x-asr-candidates` or the `candidates` argument of `asr_check_ready`). Rust ignores those no installed pack covers. With one left, it is used directly; with several, tinylid picks one per chunk; with none, the result is the "No on-device model installed" error. More candidates give tinylid more ways to be wrong, most of all on short clips, so users should only list languages they speak. Speech in a language that is not a candidate is transcribed as one that is. Mixed Bangla-English speech within one chunk is therefore transcribed as a single language.
 
-**Before recording:** `useSTTReadiness` reads the model list from the query cache, so the Record page and Notes know up front whether the language can be transcribed. Until the list has loaded they show nothing special. Pressing record then does nothing. The list is refreshed after a download or deletion, so the page becomes ready by itself. Without a model the Record page shows "Download a model to start", the models that cover the user's languages with their sizes and a button to Settings → Transcription. A new install has only English in its list, so that is the English, Spanish, Italian, Portuguese model.
+**Before recording:** `useSTTReadiness` reads the model list from the query cache, so the Record page and Notes know up front whether the language can be transcribed. Until the list has loaded they show nothing special. Pressing record then does nothing. The list is refreshed after a download or deletion, so the page becomes ready by itself. Without a model the Record page shows "Download a model to start", the suggested models with their sizes and a button to Settings → Transcription. A new install has only English in its list, so that is the English, Russian, Ukrainian model.
 
 **After a download**, the model's row offers to add its languages to the user's list. Nothing is added automatically.
 
@@ -107,7 +116,7 @@ The Whisper hallucination filter, the timeout and the retry do not apply to this
 
 ### audioRecorderService.ts
 
-Handles recording and chunking, independent of STT provider:
+Handles recording and chunking, independent of STT provider. It is the only user of `openMicrophone()`, see [Microphone](#microphone):
 
 - **MediaRecorder** with mime priority: `audio/webm;codecs=opus` > `audio/mp4` > `audio/webm`
 - **Time-based chunks:** Every 30 seconds by stopping and restarting the recorder, so that each chunk is a complete file
@@ -116,6 +125,15 @@ Handles recording and chunking, independent of STT provider:
 - **Silence:** an RMS below `SILENCE_THRESHOLD`. This is the only definition of silence. Quick record's auto-stop and the hallucination filter use it too
 - **Chunks:** `{ blob, index, hasSound }`. `hasSound` is false when the whole chunk was silent
 - **Volume level callback:** `onVolumeLevel(level, isSilent)`, used by the Record screen's [level meter](#level-meter) and the float window visualizer
+
+### Microphone
+
+`microphoneService.ts` decides which microphone is used. Record, Notes, quick record and the level in Settings all open it through `openMicrophone()`.
+
+- **The choice** (`microphone` in `settingsStore`) is a device id with its label. Null is the system default.
+- **Not connected:** the chosen device is asked for with `deviceId: { exact }`. If it is missing (`OverconstrainedError` or `NotFoundError`), the system default is used and the user is told: "“AirPods” isn't connected, so the system default microphone is used." Record and Notes show it while recording, quick record in the notice at the end. It is said once, until the device is back, another is chosen or the app restarts. The choice is kept, so the device is used again when it returns.
+- **Names:** WebKit hides ids and names until the page has used a microphone. Before that it lists one device without a name. `listMicrophones()` returns null then and Settings offers "Show microphones".
+- **Level in Settings** (`useMicrophoneCheck`): the microphone is open only while Settings → System is on screen, the window has the focus and nothing is being recorded. A recording closes it before it opens its own. It never causes the macOS permission prompt by itself.
 
 ### Chunk Processing
 
@@ -188,6 +206,7 @@ The microphone prompt can stay open for a while. Each start has an `AbortControl
 | Chunk failed | Skip, mark as ✗, continue with other chunks. The transcript page shows the reason. Quick record: paste the rest, show the reason |
 | Network error | "Couldn't reach Groq. Check your internet connection." For a custom endpoint: check that it's running and its URL |
 | No answer in time | "Groq didn't respond in time. Try again in a few minutes." For a custom endpoint: "Your custom endpoint didn't respond in time. Check that it's running properly, then try again." |
+| Chosen microphone not connected | The system default is used, with a [warning](#microphone) |
 | Mic permission denied | "Microphone access denied. On macOS open System Settings → Privacy & Security → Microphone and allow this app." |
 
 ### Timeout and retry

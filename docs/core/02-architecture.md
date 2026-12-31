@@ -22,7 +22,7 @@ A separate flow for "record anywhere and paste" without leaving the current app:
   -> [save to history] -> [notice in the float if something went wrong]
 ```
 
-- Auto-stops after 3 seconds of silence
+- Auto-stops after 3 seconds of silence. Settings can change that or turn it off
 - Pressing the shortcut again also stops recording
 - The float window has pause, stop and discard buttons
 - Falls back to clipboard copy if macOS's Accessibility permission is not granted (explained once, on the first shortcut press without it)
@@ -56,9 +56,10 @@ All external API calls live in `src/services/`. Components and stores never call
 | **LLM Cleanup** | `llmService.ts` | Sends raw text to an LLM for cleanup and tone transformation |
 | **Models** | `modelService.ts` | Lists a provider's models, for Settings only |
 | **Audio Recorder** | `audioRecorderService.ts` | MediaRecorder wrapper with chunking, silence detection and volume levels |
-| **Storage** | `storageService.ts` | Transcript history (the newest 100) in Tauri Store |
+| **Microphone** | `microphoneService.ts` | Opens the chosen microphone or the system default, lists the connected ones |
+| **Storage** | `storageService.ts` | Transcript history in Tauri Store: the newest 100, 1,000 or all, as set |
 | **Notes Storage** | `notesStorageService.ts` | Notes and folders in Tauri Store |
-| **Export / Import** | `exportImportService.ts` | Settings and notes as JSON files |
+| **Export / Import** | `exportImportService.ts` | Settings and notes as JSON files, history as JSON or Markdown |
 | **Shortcut** | `shortcutService.ts` | Global shortcut registration + clipboard + paste simulation |
 | **Float Window** | `floatWindowService.ts` | Show/hide the volume-float window |
 | **Permissions** | `permissionService.ts` | macOS Accessibility permission: check and request |
