@@ -84,7 +84,7 @@ function guessFeatures(
   if (known) return known;
   const text = id.toLowerCase();
   // These need a connection that stays open, whatever they are for
-  if (text.includes("realtime")) return [];
+  if (text.includes("realtime") || text.startsWith("gpt-live-")) return [];
   if (SPEECH_AND_CHAT.test(text)) return ["transcription", "cleanup"];
   if (SPEECH_TO_TEXT.test(text)) return ["transcription"];
   if (outputs && outputs.length > 0 && !outputs.includes("text")) return [];

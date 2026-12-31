@@ -86,6 +86,12 @@ function fillPrompt(template: string, tone: Tone, language: SavedLanguage): stri
   );
 }
 
+/**
+ * OpenAI models that think before they answer unless told not to. Cleanup doesn't need it, it makes
+ * dictation wait and these models refuse a temperature while they do it.
+ */
+const THINKS_BY_DEFAULT = /^gpt-6-luna\b/;
+
 /** Models that turned out not to take a temperature, until the app restarts. */
 const withoutTemperature = new Set<string>();
 
@@ -134,6 +140,8 @@ export async function cleanText(
             { role: "system", content: systemPrompt },
             { role: "user", content: rawText },
           ],
+          ...(provider === "openai" &&
+            THINKS_BY_DEFAULT.test(model) && { reasoning_effort: "none" }),
           ...(!withoutTemperature.has(modelKey) && { temperature: getTemperature(action) }),
         }),
       },

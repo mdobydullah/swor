@@ -10,11 +10,11 @@ import type { ApiTarget } from "./apiError";
  */
 export const FALLBACK_MODELS = {
   transcription: {
-    openai: ["gpt-4o-mini-transcribe", "gpt-4o-transcribe", "whisper-1"],
+    openai: ["gpt-transcribe"],
     groq: ["whisper-large-v3-turbo", "whisper-large-v3"],
   },
   cleanup: {
-    openai: ["gpt-4o-mini", "gpt-4o"],
+    openai: ["gpt-6-luna"],
     groq: ["openai/gpt-oss-120b", "openai/gpt-oss-20b"],
   },
 } as const satisfies Record<

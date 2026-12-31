@@ -182,7 +182,8 @@ export function CustomProviderFields({
   const isHeld = apiKey !== "" && keyOrigin !== "" && origin !== keyOrigin;
 
   const setup = resolveServer("custom", apiKey, endpoint);
-  const server = setup.ready && problem !== "ollama-endpoint" ? setup.server : null;
+  const isUnusable = problem === "ollama-endpoint" || problem === "remote-http-endpoint";
+  const server = setup.ready && !isUnusable ? setup.server : null;
 
   function save(changes: Partial<CustomProvider> = {}) {
     const next = {
@@ -200,7 +201,11 @@ export function CustomProviderFields({
       <Field
         label="Endpoint URL"
         htmlFor={`${id}-endpoint`}
-        help="The base URL of any OpenAI-compatible server. It usually ends in /v1."
+        help={
+          feature === "transcription"
+            ? "The base URL of any OpenAI-compatible server. It usually ends in /v1. Servers on other computers need https://."
+            : "The base URL of any OpenAI-compatible server. It usually ends in /v1."
+        }
         problem={endpointProblem}
       >
         <TextInput

@@ -12,6 +12,8 @@ export type SetupProblem =
   | "invalid-endpoint"
   /** Transcription only: cleanup works with Ollama. */
   | "ollama-endpoint"
+  /** Transcription only: Swor may send audio without encryption to this computer alone. */
+  | "remote-http-endpoint"
   | "missing-model";
 
 declare const checked: unique symbol;
@@ -58,6 +60,13 @@ export function isLocalOllama(url: string): boolean {
   if (!isHttpUrl(url)) return false;
   const { hostname, port } = new URL(url);
   return port === "11434" && LOOPBACK_HOSTS.has(hostname);
+}
+
+/** True for a plain http:// URL to anything but this computer, going by the app's http scope. */
+export function isRemoteHttp(url: string): boolean {
+  if (!isHttpUrl(url)) return false;
+  const { protocol, hostname } = new URL(url);
+  return protocol === "http:" && hostname !== "localhost" && hostname !== "127.0.0.1";
 }
 
 type ServerSetup =
@@ -117,6 +126,8 @@ export function describeSetupProblem(
       return `The ${feature} endpoint isn't a full URL starting with http:// or https://. Fix it in ${settings}.`;
     case "ollama-endpoint":
       return `Ollama can't transcribe Swor's recordings. Choose another engine in ${settings}.`;
+    case "remote-http-endpoint":
+      return `Swor only sends audio over http:// to this computer (localhost or 127.0.0.1). Use an https:// endpoint for other servers. Change it in ${settings}.`;
     case "missing-model":
       return `No ${feature} model set. Add one in ${settings}.`;
   }
@@ -135,6 +146,8 @@ export function describeFieldProblem(
     "invalid-endpoint": "Enter a full URL starting with http:// or https://.",
     "ollama-endpoint":
       "Ollama can't transcribe Swor's recordings. Enter another endpoint or choose another engine.",
+    "remote-http-endpoint":
+      "Swor only sends audio over http:// to this computer (localhost or 127.0.0.1). Use an https:// address for other servers.",
     "missing-model": `Choose a model to ${purpose}.`,
   }[problem];
   return feature === "cleanup" ? `${fix} Until then, your text is kept as dictated.` : fix;

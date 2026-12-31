@@ -1,3 +1,4 @@
+import { z } from "zod";
 import {
   type ApiTarget,
   describeApiError,
@@ -27,6 +28,7 @@ import {
   type SetupProblem,
   describeSetupProblem,
   isLocalOllama,
+  isRemoteHttp,
   resolveProvider,
 } from "../lib/providerSetup";
 import { isWhisperHallucination } from "../lib/whisperHallucinations";
@@ -100,6 +102,10 @@ function resolveTranscription(provider: Provider, config: STTConfig): ProviderSe
   // Ollama's transcription API reads WAV and MP3. Swor records WebM or MP4.
   if (provider === "custom" && isLocalOllama(config.endpoint.trim())) {
     return { ready: false, problem: "ollama-endpoint" };
+  }
+  // The http scope in src-tauri/capabilities/default.json refuses these. Cleanup doesn't use it.
+  if (provider === "custom" && isRemoteHttp(config.endpoint.trim())) {
+    return { ready: false, problem: "remote-http-endpoint" };
   }
   return resolveProvider(provider, config.apiKey, config.endpoint, config.model);
 }
@@ -183,6 +189,25 @@ async function getTransportFetch(): Promise<SimpleFetch> {
   return globalThis.fetch.bind(globalThis) as SimpleFetch;
 }
 
+/**
+ * OpenAI's gpt-transcribe takes a list of languages instead of one and answers in JSON only. Going
+ * by its API reference, both differ from every older transcription model.
+ */
+const TAKES_LANGUAGE_LIST = /^gpt-transcribe\b/;
+
+const jsonTranscript = z.object({ text: z.string() });
+
+/** The transcript in a successful reply. */
+function readTranscript(body: string): string {
+  try {
+    const parsed = jsonTranscript.safeParse(JSON.parse(body));
+    if (parsed.success) return parsed.data.text.trim();
+  } catch {
+    // Plain text
+  }
+  return body.trim();
+}
+
 async function doTranscribe(
   chunk: Blob,
   { provider, baseUrl, apiKey, model }: ProviderConnection,
@@ -202,9 +227,10 @@ async function doTranscribe(
   formData.append("file", file, ext);
   formData.append("model", model);
   const languageParam = getLanguageParam(language);
-  if (languageParam) formData.append("language", languageParam);
+  const isNewer = TAKES_LANGUAGE_LIST.test(model);
+  if (languageParam) formData.append(isNewer ? "languages[]" : "language", languageParam);
   if (hint) formData.append("prompt", hint);
-  formData.append("response_format", "text");
+  formData.append("response_format", isNewer ? "json" : "text");
 
   const headers: Record<string, string> = {};
   if (apiKey) headers.Authorization = `Bearer ${apiKey}`;
@@ -233,7 +259,7 @@ async function doTranscribe(
     throw new RetryableError(describe(target));
   }
 
-  if (ok) return body.trim();
+  if (ok) return isNewer ? readTranscript(body) : body.trim();
   const reason = describeApiError(status, body, target);
   if (hint && isHintRefused(status, body)) throw new HintRefusedError(reason);
   if (status >= 500) throw new ServerError(reason);
