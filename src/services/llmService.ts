@@ -6,6 +6,7 @@ import {
   describeEmptyReply,
   describeTimeoutError,
   describeUnreadableReply,
+  isTemperatureRefused,
 } from "../lib/apiError";
 import {
   CLEANUP_TIMEOUT_MS,
@@ -86,6 +87,12 @@ function fillPrompt(template: string, tone: Tone, language: SavedLanguage): stri
   );
 }
 
+/** Low, so the text is cleaned up rather than rewritten. */
+const TEMPERATURE = 0.3;
+
+/** Models that turned out not to take a temperature, until the app restarts. */
+const withoutTemperature = new Set<string>();
+
 /** Clean up dictated text. Rejects with an Error whose message is written for the user. */
 export async function cleanText(
   rawText: string,
@@ -107,10 +114,10 @@ export async function cleanText(
     secrets: [apiKey, rawText, systemPrompt],
   };
 
-  let response: Response;
-  let body: string;
-  try {
-    response = await httpPost(
+  const modelKey = JSON.stringify([provider, baseUrl, model]);
+
+  async function send(): Promise<{ response: Response; body: string }> {
+    const response = await httpPost(
       `${baseUrl}/chat/completions`,
       {
         headers: {
@@ -123,12 +130,22 @@ export async function cleanText(
             { role: "system", content: systemPrompt },
             { role: "user", content: rawText },
           ],
-          temperature: 0.3,
+          ...(!withoutTemperature.has(modelKey) && { temperature: TEMPERATURE }),
         }),
       },
       CLEANUP_TIMEOUT_MS
     );
-    body = await response.text();
+    return { response, body: await response.text() };
+  }
+
+  let response: Response;
+  let body: string;
+  try {
+    ({ response, body } = await send());
+    if (!withoutTemperature.has(modelKey) && isTemperatureRefused(response.status, body)) {
+      withoutTemperature.add(modelKey);
+      ({ response, body } = await send());
+    }
   } catch (err) {
     const describe =
       err instanceof RequestTimeoutError ? describeTimeoutError : describeConnectionError;

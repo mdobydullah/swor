@@ -114,6 +114,21 @@ const PATTERNS = {
     /^(?:internal server error|bad gateway|service unavailable|gateway time-?out|unknown error)$/i,
 };
 
+/**
+ * Whether a server refused the request because this model doesn't take a `temperature`. Goes by
+ * what the server says, so there is no list of such models to keep.
+ */
+export function isTemperatureRefused(status: number, body: string): boolean {
+  if (status !== 400) return false;
+  const message = parseApiError(body).message ?? "";
+  return (
+    /\btemperature\b/i.test(message) &&
+    /unsupported|(?:not|n't)(?: be)? (?:support|allow|permit|accept)|only the default|deprecated|(?:unknown|unrecognized|unexpected) (?:parameter|argument|field)/i.test(
+      message
+    )
+  );
+}
+
 function names({ provider, model, feature }: ApiTarget) {
   const custom = provider === "custom";
   const shortModel = model.length > 60 ? `${model.slice(0, 60)}…` : model;
