@@ -7,6 +7,7 @@ import { DEFAULT_CLEANUP_PROMPT } from "../../lib/constants";
 import { usesTone } from "../../lib/tones";
 import { useSettingsStore } from "../../stores/settingsStore";
 import type { AIAction } from "../../types/aiAction";
+import { ActionOptions } from "./ActionOptions";
 import { EditableList } from "./EditableList";
 
 function ActionEditor({
@@ -94,6 +95,8 @@ function ActionEditor({
           }}
         />
       </Field>
+
+      <ActionOptions action={action} onUpdate={onUpdate} />
 
       {!action.isBuiltIn && (
         <Button variant="danger-ghost" size="sm" onClick={onDelete} className="-ml-2.5">

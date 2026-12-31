@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { getActionModel, getTemperature } from "../lib/aiActions";
 import {
   type ApiTarget,
   describeApiError,
@@ -8,11 +9,8 @@ import {
   describeUnreadableReply,
   isTemperatureRefused,
 } from "../lib/apiError";
-import {
-  CLEANUP_TIMEOUT_MS,
-  DEFAULT_CLEANUP_PROMPT,
-  MIN_WORDS_FOR_CLEANUP,
-} from "../lib/constants";
+import { CLEANUP_TIMEOUT_MS, MIN_WORDS_FOR_CLEANUP } from "../lib/constants";
+import { type Dictionary, describeDictionaryForPrompt } from "../lib/dictionary";
 import { countWords } from "../lib/formatters";
 import { RequestTimeoutError, httpPost } from "../lib/http";
 import { type SavedLanguage, describeLanguageForPrompt } from "../lib/languages";
@@ -24,6 +22,7 @@ import {
 } from "../lib/providerSetup";
 import { describeToneForPrompt } from "../lib/tones";
 import type { HostedProvider, Provider } from "../stores/settingsStore";
+import type { AIAction } from "../types/aiAction";
 import type { Tone } from "../types/tone";
 
 const LLMResponseSchema = z.object({
@@ -87,25 +86,30 @@ function fillPrompt(template: string, tone: Tone, language: SavedLanguage): stri
   );
 }
 
-/** Low, so the text is cleaned up rather than rewritten. */
-const TEMPERATURE = 0.3;
-
 /** Models that turned out not to take a temperature, until the app restarts. */
 const withoutTemperature = new Set<string>();
 
-/** Clean up dictated text. Rejects with an Error whose message is written for the user. */
+/**
+ * Run an action on dictated text. Text too short for the action comes back as it is. The dictionary
+ * goes after the prompt, so it works with every prompt and an empty one changes nothing. Rejects with an Error whose message is written for the user.
+ */
 export async function cleanText(
   rawText: string,
   tone: Tone,
   language: SavedLanguage,
-  { provider, baseUrl, apiKey, model }: ProviderConnection,
-  systemPromptOverride?: string
+  intelligence: ProviderConnection,
+  dictionary: Dictionary,
+  action: AIAction
 ): Promise<string> {
-  if (countWords(rawText) < MIN_WORDS_FOR_CLEANUP) {
+  if (countWords(rawText) < (action.minWords ?? MIN_WORDS_FOR_CLEANUP)) {
     return rawText;
   }
 
-  const systemPrompt = fillPrompt(systemPromptOverride ?? DEFAULT_CLEANUP_PROMPT, tone, language);
+  const { provider, baseUrl, apiKey } = intelligence;
+  const model = getActionModel(action, intelligence);
+
+  const systemPrompt =
+    fillPrompt(action.prompt, tone, language) + describeDictionaryForPrompt(dictionary, rawText);
 
   const target: ApiTarget = {
     provider,
@@ -130,7 +134,7 @@ export async function cleanText(
             { role: "system", content: systemPrompt },
             { role: "user", content: rawText },
           ],
-          ...(!withoutTemperature.has(modelKey) && { temperature: TEMPERATURE }),
+          ...(!withoutTemperature.has(modelKey) && { temperature: getTemperature(action) }),
         }),
       },
       CLEANUP_TIMEOUT_MS

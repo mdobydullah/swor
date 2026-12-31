@@ -25,6 +25,7 @@ const countModels = (count: number) => (count === 1 ? "1 model" : `${count} mode
 
 interface ModelFieldProps {
   id: string;
+  label?: string;
   provider: Provider;
   feature: Feature;
   /** Where to ask for the models or null while the setup is incomplete. */
@@ -42,6 +43,7 @@ interface ModelFieldProps {
 /** The model to use, chosen from what the provider lists or typed by hand. */
 export function ModelField({
   id,
+  label = "Model",
   provider,
   feature,
   server,
@@ -88,7 +90,7 @@ export function ModelField({
 
   return (
     <Field
-      label="Model"
+      label={label}
       htmlFor={id}
       problem={warning}
       help={describeStatus()}
