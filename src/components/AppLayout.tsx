@@ -3,6 +3,7 @@ import { Link, useRouterState } from "@tanstack/react-router";
 import { FileText, History, type LucideIcon, Mic, Settings } from "lucide-react";
 import type { ReactNode } from "react";
 import { useAccessibilityPrompt } from "../hooks/useAccessibilityPrompt";
+import { useCloseToMenuBar } from "../hooks/useCloseToMenuBar";
 import { usePermissionProblem, useRefreshPermissionsOnFocus } from "../hooks/usePermissions";
 import { useQuickRecord } from "../hooks/useQuickRecord";
 import { useQuickRecordShortcuts } from "../hooks/useQuickRecordShortcuts";
@@ -46,6 +47,7 @@ export function AppLayout({ children }: AppLayoutProps) {
   const quickRecord = useQuickRecord();
   const accessibility = useAccessibilityPrompt();
   useQuickRecordShortcuts(quickRecord, accessibility.allowRecording);
+  useCloseToMenuBar(quickRecord.status !== "idle");
 
   const hasPermissionProblem = usePermissionProblem();
   useRefreshPermissionsOnFocus();

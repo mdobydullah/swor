@@ -627,7 +627,7 @@ pub fn hide_dock_icon(app: AppHandle) {
     }
 }
 
-/// Show the main window and restore Dock icon.
+/// Show the main window and restore Dock icon. A window that wasn't hidden stays where it is.
 #[tauri::command]
 pub fn show_dock_icon(app: AppHandle) {
     #[cfg(target_os = "macos")]
@@ -661,11 +661,13 @@ pub fn show_dock_icon(app: AppHandle) {
                 }
 
                 // Restore to saved position or center as fallback
-                let saved = MAIN_WINDOW_POS.lock().ok().and_then(|g| *g);
-                if let Some((x, y)) = saved {
-                    let _ = win.set_position(tauri::PhysicalPosition::new(x, y));
-                } else {
-                    let _ = win.center();
+                if TRAY_HIDDEN.load(Ordering::Relaxed) {
+                    let saved = MAIN_WINDOW_POS.lock().ok().and_then(|g| *g);
+                    if let Some((x, y)) = saved {
+                        let _ = win.set_position(tauri::PhysicalPosition::new(x, y));
+                    } else {
+                        let _ = win.center();
+                    }
                 }
 
                 let _ = win.show();
@@ -678,8 +680,8 @@ pub fn show_dock_icon(app: AppHandle) {
 }
 
 /// Bring the main window in front of whatever app is active, leaving tray-hidden
-/// mode if needed. Unlike `show_dock_icon`, a window that is only in the background
-/// stays where the user put it.
+/// mode if needed. Unlike `show_dock_icon`, the window stays invisible while a recording
+/// into another app needs it to, see `enter_recording_keepalive`.
 #[tauri::command]
 pub fn show_main_window(app: AppHandle) {
     if TRAY_HIDDEN.load(Ordering::Relaxed) {
