@@ -11,13 +11,20 @@
  *   WebM/MP4 file that any STT endpoint can decode independently.
  */
 
+import { createSilenceThreshold } from "../lib/silence";
+import { useSettingsStore } from "../stores/settingsStore";
 import type { Microphone } from "../types/microphone";
 import { openMicrophone, releaseStream } from "./microphoneService";
 
-const SILENCE_THRESHOLD = 0.01; // RMS amplitude below which we consider silence
 const SILENCE_POLL_MS = 100;
 const SILENCE_DURATION_MS = 1_500; // 1.5 s of silence → emit current chunk
 const ROTATION_INTERVAL_MS = 30_000; // 30 s max chunk length
+/**
+ * How long a segment without any sound may get before it is cut too. Whether the next word can
+ * come at any moment isn't known, so silence is kept rather than thrown away. Together with the
+ * rotation this limits a chunk to 5.5 minutes, far below the 25 MB providers accept.
+ */
+const MAX_SILENT_SEGMENT_MS = 5 * 60_000;
 /** Skip blobs too small to contain real speech (just headers, ~< 1 KB). */
 const MIN_CHUNK_BYTES = 1_000;
 
@@ -73,9 +80,14 @@ export function onRecorderBusyChange(listener: () => void): () => void {
 
 // ─── Level ───
 
+/** From RMS amplitude to level: typical speech is about 0.5. */
+const LEVEL_SCALE = 8;
+
 interface Level {
-  /** 0 to 1, scaled so typical speech is about 0.5. */
+  /** 0 to 1. */
   level: number;
+  /** The level below which it is silence. */
+  threshold: number;
   isSilent: boolean;
 }
 
@@ -86,23 +98,30 @@ function createLevelReader(stream: MediaStream): { context: AudioContext; read: 
   analyser.fftSize = 512;
   context.createMediaStreamSource(stream).connect(analyser);
   const buffer = new Float32Array(analyser.frequencyBinCount);
+  const getThreshold = createSilenceThreshold();
 
   function read(): Level {
     analyser.getFloatTimeDomainData(buffer);
     let sum = 0;
     for (const s of buffer) sum += s * s;
     const rms = Math.sqrt(sum / buffer.length);
-    return { level: Math.min(1, rms * 8), isSilent: rms < SILENCE_THRESHOLD };
+    const threshold = getThreshold(rms, useSettingsStore.getState().sensitivity);
+    return {
+      level: Math.min(1, rms * LEVEL_SCALE),
+      threshold: threshold * LEVEL_SCALE,
+      isSilent: rms < threshold,
+    };
   }
   return { context, read };
 }
 
 /**
- * Listen to the chosen microphone without recording. Resolves once it is open. Aborting the signal
- * releases it, also while it is still being opened.
+ * Listen to the chosen microphone without recording. Resolves once it is open. `onLevel` gets the
+ * level and the one below which it is silence. Aborting the signal releases the microphone, also
+ * while it is still being opened.
  */
 export async function monitorMicrophone(
-  onLevel: (level: number) => void,
+  onLevel: (level: number, threshold: number) => void,
   signal: AbortSignal
 ): Promise<void> {
   const { stream } = await openMicrophone();
@@ -111,7 +130,10 @@ export async function monitorMicrophone(
     return;
   }
   const { context, read } = createLevelReader(stream);
-  const interval = setInterval(() => onLevel(read().level), SILENCE_POLL_MS);
+  const interval = setInterval(() => {
+    const { level, threshold } = read();
+    onLevel(level, threshold);
+  }, SILENCE_POLL_MS);
   signal.addEventListener(
     "abort",
     () => {
@@ -189,6 +211,7 @@ function recordStream(
 
   let chunkIndex = 0;
   let hasActivityInSegment = false;
+  let segmentStartMs = 0;
   let silenceStartMs: number | null = null;
   let isStopping = false;
   let isPaused = false;
@@ -221,6 +244,7 @@ function recordStream(
   /** Create and start a fresh MediaRecorder (complete WebM per segment). */
   function startSegment(): void {
     hasActivityInSegment = false;
+    segmentStartMs = Date.now();
     blobs = [];
     const recorder = new MediaRecorder(stream, mimeType ? { mimeType } : undefined);
     recorder.ondataavailable = (e) => {
@@ -238,9 +262,9 @@ function recordStream(
     }
   }
 
-  /** Stop current segment and start fresh; only if speech was detected. */
+  /** Stop the current segment and start a new one, unless it is only silence and still short. */
   function rotateSegment(): void {
-    if (!hasActivityInSegment) return;
+    if (!hasActivityInSegment && Date.now() - segmentStartMs < MAX_SILENT_SEGMENT_MS) return;
     silenceStartMs = null;
     stopActiveSegment();
     // startSegment() is called by onSegmentStop after the old recorder stops

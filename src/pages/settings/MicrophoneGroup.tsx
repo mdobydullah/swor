@@ -1,18 +1,37 @@
 import type { ReactNode } from "react";
 import { LevelMeter } from "../../components/LevelMeter";
+import { SensitivityMeter } from "../../components/SensitivityMeter";
 import { Button } from "../../components/ui/Button";
 import { Select } from "../../components/ui/Field";
+import { SegmentedControl } from "../../components/ui/SegmentedControl";
 import { SettingsGroup, SettingsRow } from "../../components/ui/SettingsGroup";
 import { useMicrophoneCheck } from "../../hooks/useMicrophoneCheck";
+import type { Sensitivity } from "../../lib/silence";
 import { describeMissingMicrophone } from "../../services/microphoneService";
 import { useSettingsStore } from "../../stores/settingsStore";
 
 const SYSTEM_DEFAULT = "";
 
+const SENSITIVITIES: readonly { value: Sensitivity; label: string }[] = [
+  { value: "auto", label: "Automatic" },
+  { value: "low", label: "Low" },
+  { value: "medium", label: "Medium" },
+  { value: "high", label: "High" },
+];
+
+const SENSITIVITY_HELP: Record<Sensitivity, string> = {
+  auto: "Adjusts to the room while you record.",
+  low: "For noisy rooms. Quiet sounds count as silence.",
+  medium: "Right for most rooms and microphones.",
+  high: "For a quiet voice. Quiet noises count as sound.",
+};
+
 /** Keeps the microphone open while it is on screen, so the user can see that the choice works. */
 export function MicrophoneGroup() {
   const selected = useSettingsStore((s) => s.microphone);
   const setMicrophone = useSettingsStore((s) => s.setMicrophone);
+  const sensitivity = useSettingsStore((s) => s.sensitivity);
+  const setSensitivity = useSettingsStore((s) => s.setSensitivity);
   const { microphones, error, isOpen, isRecording, subscribeToLevel, check } = useMicrophoneCheck();
 
   const isListed = microphones?.some((m) => m.deviceId === selected?.deviceId) ?? false;
@@ -99,6 +118,25 @@ export function MicrophoneGroup() {
             </option>
           ))}
         </Select>
+      </SettingsRow>
+      <SettingsRow
+        label="Sensitivity"
+        help={SENSITIVITY_HELP[sensitivity]}
+        below={
+          isOpen && (
+            <div className="space-y-1 text-label text-ink-3">
+              <SensitivityMeter key={selected?.deviceId} subscribe={subscribeToLevel} />
+              <p>Sound left of the line counts as silence. Your voice should pass it.</p>
+            </div>
+          )
+        }
+      >
+        <SegmentedControl
+          label="Sensitivity"
+          options={SENSITIVITIES}
+          value={sensitivity}
+          onChange={setSensitivity}
+        />
       </SettingsRow>
     </SettingsGroup>
   );

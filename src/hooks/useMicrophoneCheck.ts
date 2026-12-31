@@ -8,7 +8,10 @@ import {
 import { listMicrophones, onMicrophonesChange } from "../services/microphoneService";
 import { useSettingsStore } from "../stores/settingsStore";
 import type { Microphone } from "../types/microphone";
-import type { SubscribeToLevel } from "./useRecording";
+
+type LevelListener = (level: number, threshold: number) => void;
+/** Like `SubscribeToLevel`, with the level below which it is silence. */
+export type SubscribeToThreshold = (listener: LevelListener) => () => void;
 
 function onWindowFocusChange(listener: () => void): () => void {
   window.addEventListener("focus", listener);
@@ -41,8 +44,8 @@ export function useMicrophoneCheck() {
   const isBusy = useSyncExternalStore(onRecorderBusyChange, isRecorderBusy);
   const isFocused = useSyncExternalStore(onWindowFocusChange, () => document.hasFocus());
 
-  const listenersRef = useRef(new Set<(level: number) => void>());
-  const subscribeToLevel = useCallback<SubscribeToLevel>((listener) => {
+  const listenersRef = useRef(new Set<LevelListener>());
+  const subscribeToLevel = useCallback<SubscribeToThreshold>((listener) => {
     const listeners = listenersRef.current;
     listeners.add(listener);
     return () => {
@@ -79,8 +82,8 @@ export function useMicrophoneCheck() {
     const controller = new AbortController();
     const { signal } = controller;
 
-    monitorMicrophone((level) => {
-      for (const listener of listenersRef.current) listener(level);
+    monitorMicrophone((level, threshold) => {
+      for (const listener of listenersRef.current) listener(level, threshold);
     }, signal).then(
       () => {
         if (signal.aborted) return;
