@@ -6,15 +6,18 @@ import {
   Mic,
   Monitor,
   PenLine,
+  ShieldCheck,
   SlidersHorizontal,
   Sparkles,
   X,
   Zap,
 } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
+import { AttentionDot } from "../components/ui/AttentionDot";
 import { IconButton } from "../components/ui/Button";
 import { Dialog } from "../components/ui/Dialog";
 import { navItemCls } from "../components/ui/navItem";
+import { hasPermissions, usePermissionProblem } from "../hooks/usePermissions";
 import { cn } from "../lib/utils";
 import { useSettingsModalStore } from "../stores/settingsModalStore";
 import { AboutSection } from "./settings/AboutSection";
@@ -22,6 +25,7 @@ import { ActionsSection } from "./settings/ActionsSection";
 import { DataSection } from "./settings/DataSection";
 import { DictionarySection } from "./settings/DictionarySection";
 import { IntelligenceSection } from "./settings/IntelligenceSection";
+import { PermissionsSection } from "./settings/PermissionsSection";
 import { PreferencesSection } from "./settings/PreferencesSection";
 import { SystemSection } from "./settings/SystemSection";
 import { TonesSection } from "./settings/TonesSection";
@@ -89,9 +93,19 @@ const SECTION_GROUPS: SectionItem[][] = [
   [
     { id: "data", label: "Data", icon: HardDrive, content: <DataSection /> },
     { id: "system", label: "System", icon: Monitor, content: <SystemSection /> },
+    {
+      id: "permissions",
+      label: "Permissions",
+      icon: ShieldCheck,
+      description: "What macOS lets Swor do on this Mac.",
+      content: <PermissionsSection />,
+    },
   ],
   [{ id: "about", label: "About", icon: Info, content: <AboutSection /> }],
 ];
+
+/** Whether a section exists on this system. */
+const isAvailable = ({ id }: SectionItem) => id !== "permissions" || hasPermissions();
 
 const SECTIONS = SECTION_GROUPS.flat();
 
@@ -108,6 +122,7 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
     if (open) setSection(initialSection);
   }, [open, initialSection]);
 
+  const hasPermissionProblem = usePermissionProblem();
   const current = SECTIONS.find((s) => s.id === section) ?? SECTIONS[0];
 
   return (
@@ -127,17 +142,27 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
         </h2>
         {SECTION_GROUPS.map((group) => (
           <div key={group[0].id} className="flex gap-0.5 sm:flex-col">
-            {group.map(({ id, label, icon: Icon }) => (
+            {group.filter(isAvailable).map(({ id, label, icon: Icon }) => (
               <button
                 key={id}
                 type="button"
                 onClick={() => setSection(id)}
                 aria-current={section === id ? "true" : undefined}
-                aria-label={label}
-                className={cn(navItemCls(section === id), "max-sm:size-10 max-sm:justify-center")}
+                aria-label={
+                  id === "permissions" && hasPermissionProblem
+                    ? `${label}, something isn't allowed`
+                    : label
+                }
+                className={cn(
+                  navItemCls(section === id),
+                  "relative max-sm:size-10 max-sm:justify-center"
+                )}
               >
                 <Icon size={15} aria-hidden="true" />
                 <span className="max-sm:hidden">{label}</span>
+                {id === "permissions" && hasPermissionProblem && (
+                  <AttentionDot className="ml-auto max-sm:absolute max-sm:top-1.5 max-sm:right-1.5" />
+                )}
               </button>
             ))}
           </div>

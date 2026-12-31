@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import { isMac } from "../lib/platform";
 import { showMainWindow } from "../services/floatWindowService";
 import {
   getAccessibilityStatus,
@@ -19,8 +20,6 @@ export interface AccessibilityPrompt {
   pane: string;
 }
 
-const isMac = typeof navigator !== "undefined" && /mac/i.test(navigator.userAgent);
-
 /** Explains, once, the macOS permission that pasting into other apps needs. */
 export function useAccessibilityPrompt() {
   const [prompt, setPrompt] = useState<AccessibilityPrompt | null>(null);
@@ -28,12 +27,12 @@ export function useAccessibilityPrompt() {
   /**
    * Whether a quick record may start. If not, the explanation is on screen instead.
    * Once the user has been told, recording always starts: the text is then copied
-   * and the float says why it wasn't pasted.
+   * and the float says why it wasn't pasted. Settings → Permissions is always there.
    */
   const allowRecording = useCallback(async (): Promise<boolean> => {
     const { accessibilityExplained, afterDictation } = useSettingsStore.getState();
     // Copying needs no permission
-    if (!isMac || accessibilityExplained || afterDictation === "copy") return true;
+    if (!isMac() || accessibilityExplained || afterDictation === "copy") return true;
     const { granted, pane } = await getAccessibilityStatus();
     if (granted) {
       setPrompt((p) => p && { ...p, phase: "granted" });

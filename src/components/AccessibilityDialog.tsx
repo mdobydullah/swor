@@ -49,13 +49,14 @@ export function AccessibilityDialog({
           </h2>
           {prompt?.phase === "explain" ? <Explanation shortcut={shortcut} press={press} /> : null}
           {prompt?.phase === "steps" || prompt?.phase === "still-missing" ? (
-            <Steps pane={prompt.pane} />
+            <AccessibilitySteps pane={prompt.pane} />
           ) : null}
           <div aria-live="polite">
             {prompt?.phase === "still-missing" && (
               <p className="mt-3 rounded-control border border-line bg-panel px-3 py-2 text-body text-ink">
                 Swor doesn’t have access yet. If you already allowed it, quit and reopen Swor. If
-                that doesn’t help, remove Swor from the list and add it again.
+                that doesn’t help, remove Swor from the list and add it again. You can come back to
+                this in Settings → Permissions.
               </p>
             )}
           </div>
@@ -78,7 +79,10 @@ function Explanation({ shortcut, press }: Readonly<{ shortcut: string; press: st
         Swor pastes your dictation into the app you’re typing in by pressing ⌘V for you. macOS
         blocks that until you allow it.
       </p>
-      <p>Without access, Swor copies the text and you paste it yourself.</p>
+      <p>
+        Without access, Swor copies the text and you paste it yourself. You can allow it later in
+        Settings → Permissions.
+      </p>
       <p>
         Recording hasn’t started. {press} {shortcut} again when you’re ready.
       </p>
@@ -86,7 +90,8 @@ function Explanation({ shortcut, press }: Readonly<{ shortcut: string; press: st
   );
 }
 
-function Steps({ pane }: Readonly<{ pane: string }>) {
+/** How to allow pasting in the System Settings pane macOS calls `pane`. */
+export function AccessibilitySteps({ pane }: Readonly<{ pane: string }>) {
   const paneName = <span className="font-medium text-ink">Privacy &amp; Security → {pane}</span>;
   if (pane === "Accessibility") {
     return (

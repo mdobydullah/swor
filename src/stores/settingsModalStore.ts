@@ -9,6 +9,7 @@ type SettingsSection =
   | "dictionary"
   | "data"
   | "system"
+  | "permissions"
   | "about";
 
 interface SettingsModalStore {

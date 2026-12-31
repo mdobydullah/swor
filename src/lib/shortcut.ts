@@ -1,8 +1,6 @@
-export const DEFAULT_SHORTCUT = "Alt+D";
+import { isMac } from "./platform";
 
-function isMac(): boolean {
-  return typeof navigator !== "undefined" && /mac/i.test(navigator.userAgent);
-}
+export const DEFAULT_SHORTCUT = "Alt+D";
 
 /** Names of modifier keys in saved shortcuts. `CommandOrControl` is Command on macOS. */
 const MODIFIERS = new Set(["CommandOrControl", "Command", "Control", "Super", "Shift", "Alt"]);

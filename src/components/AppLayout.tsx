@@ -3,6 +3,7 @@ import { Link, useRouterState } from "@tanstack/react-router";
 import { FileText, History, type LucideIcon, Mic, Settings } from "lucide-react";
 import type { ReactNode } from "react";
 import { useAccessibilityPrompt } from "../hooks/useAccessibilityPrompt";
+import { usePermissionProblem, useRefreshPermissionsOnFocus } from "../hooks/usePermissions";
 import { useQuickRecord } from "../hooks/useQuickRecord";
 import { useQuickRecordShortcuts } from "../hooks/useQuickRecordShortcuts";
 import { SettingsModal } from "../pages/SettingsPage";
@@ -10,6 +11,7 @@ import { useSettingsModalStore } from "../stores/settingsModalStore";
 import { AccessibilityDialog } from "./AccessibilityDialog";
 import { QuickRecordNotice } from "./QuickRecordNotice";
 import { ThemeToggle } from "./ThemeToggle";
+import { AttentionDot } from "./ui/AttentionDot";
 import { IconButton } from "./ui/Button";
 import { navItemCls } from "./ui/navItem";
 
@@ -44,6 +46,9 @@ export function AppLayout({ children }: AppLayoutProps) {
   const quickRecord = useQuickRecord();
   const accessibility = useAccessibilityPrompt();
   useQuickRecordShortcuts(quickRecord, accessibility.allowRecording);
+
+  const hasPermissionProblem = usePermissionProblem();
+  useRefreshPermissionsOnFocus();
 
   function isActive(to: string): boolean {
     return to === "/" ? currentPath === "/" : currentPath.startsWith(to);
@@ -85,6 +90,12 @@ export function AppLayout({ children }: AppLayoutProps) {
           >
             <Settings size={15} aria-hidden="true" />
             Settings
+            {hasPermissionProblem && (
+              <>
+                <span className="sr-only">, a permission is missing</span>
+                <AttentionDot className="ml-auto" />
+              </>
+            )}
           </button>
           <ThemeToggle />
         </div>
@@ -100,8 +111,15 @@ export function AppLayout({ children }: AppLayoutProps) {
           <span className="text-body font-semibold text-ink">Swor</span>
           <div className="flex items-center gap-1">
             <IconButton
-              label="Open settings"
-              icon={<Settings size={16} />}
+              label={
+                hasPermissionProblem ? "Open settings, a permission is missing" : "Open settings"
+              }
+              icon={
+                <span className="relative">
+                  <Settings size={16} />
+                  {hasPermissionProblem && <AttentionDot className="absolute -top-0.5 -right-1" />}
+                </span>
+              }
               onClick={() => setSettingsOpen(true)}
             />
             <ThemeToggle />
