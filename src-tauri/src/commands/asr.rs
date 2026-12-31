@@ -506,9 +506,6 @@ async fn download_asset(
     asset: &'static Asset,
     progress: &mut Progress<'_>,
 ) -> Result<(), String> {
-    let network_error = |e: reqwest::Error| format!("Model download failed: {e}");
-    let disk_error = |e: io::Error| format!("Could not save the model: {e}");
-
     // Named per pack: two packs downloading at once may both fetch a shared asset
     let part = TempFile(dir.join(format!("{}.{}.gz.part", asset.file, progress.id)));
     let unpacked = TempFile(dir.join(format!("{}.{}.tmp", asset.file, progress.id)));
@@ -518,24 +515,24 @@ async fn download_asset(
         .send()
         .await
         .and_then(reqwest::Response::error_for_status)
-        .map_err(network_error)?;
+        .map_err(describe_download_error)?;
 
-    let mut file = File::create(&part.0).map_err(disk_error)?;
+    let mut file = File::create(&part.0).map_err(describe_save_error)?;
     let mut hasher = Sha256::new();
     let mut received = 0;
-    while let Some(chunk) = response.chunk().await.map_err(network_error)? {
+    while let Some(chunk) = response.chunk().await.map_err(describe_download_error)? {
         received += chunk.len() as u64;
         if received > asset.gz_bytes {
-            return Err(corrupt_download(asset));
+            return Err(CORRUPT_DOWNLOAD.into());
         }
         hasher.update(&chunk);
-        file.write_all(&chunk).map_err(disk_error)?;
+        file.write_all(&chunk).map_err(describe_save_error)?;
         progress.add(chunk.len() as u64);
     }
     drop(file);
 
     if format!("{:x}", hasher.finalize()) != asset.gz_sha256 {
-        return Err(corrupt_download(asset));
+        return Err(CORRUPT_DOWNLOAD.into());
     }
 
     let target = dir.join(asset.file);
@@ -544,8 +541,8 @@ async fn download_asset(
         fs::rename(&unpacked.0, &target)
     })
     .await
-    .map_err(|e| format!("Could not unpack the model: {e}"))?
-    .map_err(|e| format!("Could not unpack the model: {e}"))
+    .map_err(|_| "Unpacking the model stopped unexpectedly. Try again.")?
+    .map_err(describe_save_error)
 }
 
 /// Download a pack together with any shared asset still missing. The pack comes
@@ -555,7 +552,7 @@ async fn download_pack(
     pack: &'static Pack,
     report: &(dyn Fn(AsrDownloadProgress) + Send + Sync),
 ) -> Result<(), String> {
-    fs::create_dir_all(dir).map_err(|e| format!("Could not create the models folder: {e}"))?;
+    fs::create_dir_all(dir).map_err(describe_save_error)?;
 
     let missing: Vec<&'static Asset> = SHARED_ASSETS
         .iter()
@@ -574,7 +571,7 @@ async fn download_pack(
         .read_timeout(Duration::from_secs(60))
         .no_gzip()
         .build()
-        .map_err(|e| format!("Model download failed: {e}"))?;
+        .map_err(describe_download_error)?;
 
     let mut progress = Progress {
         report,
@@ -590,11 +587,41 @@ async fn download_pack(
     Ok(())
 }
 
-fn corrupt_download(asset: &Asset) -> String {
-    format!(
-        "The downloaded file {}.gz is corrupted (checksum mismatch). Please try again.",
-        asset.file
-    )
+const CORRUPT_DOWNLOAD: &str =
+    "The downloaded model is damaged, so it wasn't installed. Try again.";
+
+/// Explain a failed download to the user. The technical reason only goes to the terminal.
+fn describe_download_error(error: reqwest::Error) -> String {
+    eprintln!("[asr] model download: {error:?}");
+    if let Some(status) = error.status() {
+        return format!(
+            "Hugging Face couldn't deliver the model (error {}). Try again in a few minutes.",
+            status.as_u16()
+        );
+    }
+    // Before the timeout: not being able to connect in time is a connection problem
+    if error.is_connect() {
+        return "Couldn't reach Hugging Face. Check your internet connection and try again.".into();
+    }
+    if error.is_timeout() {
+        return "Hugging Face stopped responding during the download. Try again in a few minutes."
+            .into();
+    }
+    "The download was interrupted. Check your internet connection and try again.".into()
+}
+
+/// Explain why a model couldn't be written to the disk.
+fn describe_save_error(error: io::Error) -> String {
+    eprintln!("[asr] saving a model: {error:?}");
+    match error.kind() {
+        io::ErrorKind::StorageFull | io::ErrorKind::QuotaExceeded => {
+            "There isn't enough free disk space for the model. Free some up and try again.".into()
+        }
+        io::ErrorKind::PermissionDenied | io::ErrorKind::ReadOnlyFilesystem => {
+            "Swor isn't allowed to write to its models folder, so the model wasn't saved.".into()
+        }
+        _ => "Couldn't save the model on this computer. Try again.".into(),
+    }
 }
 
 fn gunzip(from: &Path, to: &Path) -> io::Result<()> {
@@ -973,6 +1000,39 @@ mod tests {
         drop(out);
         assert!(!path.exists());
         Ok(())
+    }
+
+    /// What the user is told when a server answers with `reply` and closes the connection.
+    fn download_error(reply: &'static str) -> String {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/", listener.local_addr().unwrap());
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let _ = io::Read::read(&mut stream, &mut [0; 4096]);
+            let _ = stream.write_all(reply.as_bytes());
+        });
+        let error = tauri::async_runtime::block_on(async {
+            reqwest::get(url).await?.error_for_status()?.bytes().await
+        })
+        .unwrap_err();
+        server.join().unwrap();
+        describe_download_error(error)
+    }
+
+    #[test]
+    fn explains_failed_downloads() {
+        assert!(
+            download_error("HTTP/1.1 503 Busy\r\nContent-Length: 0\r\n\r\n")
+                .contains("(error 503)")
+        );
+        assert!(
+            download_error("HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\nhalf")
+                .starts_with("The download was interrupted.")
+        );
+
+        let refused = tauri::async_runtime::block_on(reqwest::get("http://127.0.0.1:1/"));
+        assert!(describe_download_error(refused.unwrap_err()).starts_with("Couldn't reach"));
+        assert!(describe_save_error(io::ErrorKind::StorageFull.into()).contains("disk space"));
     }
 
     /// End-to-end check against real models, which are too large to keep in the repo:
