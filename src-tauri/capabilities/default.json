@@ -1,0 +1,38 @@
+{
+  "$schema": "../node_modules/@tauri-apps/cli/schema/acl/capability.json",
+  "identifier": "default",
+  "description": "Default capabilities for Swor",
+  "windows": ["main"],
+  "permissions": [
+    "core:default",
+    "core:window:allow-start-dragging",
+    "fs:default",
+    "fs:allow-write-text-file",
+    "fs:allow-read-text-file",
+    "store:default",
+    "shell:default",
+    "global-shortcut:allow-register",
+    "global-shortcut:allow-unregister",
+    "global-shortcut:allow-is-registered",
+    "clipboard-manager:allow-write-text",
+    "clipboard-manager:allow-read-text",
+    "dialog:allow-save",
+    "dialog:allow-open",
+    "autostart:allow-enable",
+    "autostart:allow-disable",
+    "autostart:allow-is-enabled",
+    "core:window:allow-hide",
+    {
+      "identifier": "http:default",
+      "allow": [
+        { "url": "https://api.groq.com/**" },
+        { "url": "https://api.openai.com/**" },
+        { "url": "https://**" },
+        { "url": "http://localhost/**" },
+        { "url": "http://localhost:*/**" },
+        { "url": "http://127.0.0.1/**" },
+        { "url": "http://127.0.0.1:*/**" }
+      ]
+    }
+  ]
+}
