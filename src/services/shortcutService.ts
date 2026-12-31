@@ -34,27 +34,23 @@ export async function unregisterDictationShortcut(shortcut: string): Promise<voi
   }
 }
 
-export async function copyAndPaste(text: string): Promise<"pasted" | "copied"> {
+/** "copied" means the text is on the clipboard but the paste failed, for `reason`. */
+export type PasteOutcome = { result: "pasted" } | { result: "copied"; reason: string };
+
+/** Rejects if the text could not even be put on the clipboard. */
+export async function copyAndPaste(text: string): Promise<PasteOutcome> {
   if (!isInTauri()) {
-    try {
-      await navigator.clipboard.writeText(text);
-    } catch {
-      // ignore
-    }
-    return "copied";
+    await navigator.clipboard.writeText(text);
+    return { result: "copied", reason: "Automatic pasting needs the desktop app." };
   }
-  try {
-    const { writeText } = await import("@tauri-apps/plugin-clipboard-manager");
-    await writeText(text);
-  } catch {
-    return "copied";
-  }
+  const { writeText } = await import("@tauri-apps/plugin-clipboard-manager");
+  await writeText(text);
   try {
     // Atomically: hide float → restore focus → wait → Cmd+V (all Rust-side)
     await invoke("hide_and_paste");
-    return "pasted";
-  } catch {
-    return "copied";
+    return { result: "pasted" };
+  } catch (err) {
+    return { result: "copied", reason: err instanceof Error ? err.message : String(err) };
   }
 }
 

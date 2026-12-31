@@ -36,6 +36,7 @@
         "decorations": false,
         "transparent": true,
         "alwaysOnTop": true,
+        "acceptFirstMouse": true,
         "visible": false,
         "skipTaskbar": true,
         "shadow": false
@@ -50,13 +51,13 @@
   "bundle": {
     "active": true,
     "targets": "all",
+    "copyright": "Copyright (c) 2026 Md Obydullah",
+    "category": "Productivity",
+    "shortDescription": "Voice dictation that types into any app",
     "macOS": {
       "entitlements": "./Entitlements.plist",
       "infoPlist": "./Info.plist",
       "minimumSystemVersion": "10.15"
-    },
-    "iOS": {
-      "minimumSystemVersion": "14.0"
     },
     "windows": {
       "nsis": {

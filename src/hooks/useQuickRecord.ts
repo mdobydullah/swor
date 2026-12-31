@@ -1,66 +1,52 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { OPENAI_API_URL } from "../lib/constants";
+import { MIN_WORDS_FOR_CLEANUP } from "../lib/constants";
+import { countWords } from "../lib/formatters";
+import { getCustomName } from "../lib/languages";
 import * as audioRecorderSvc from "../services/audioRecorderService";
 import {
+  type FloatNotice,
   beginRecordingActivity,
   endRecordingActivity,
   enterRecordingKeepalive,
   exitRecordingKeepalive,
   hideVolumeFloat,
+  onFloatRequest,
   saveFocus,
+  sendToFloat,
+  showFloatNotice,
   showVolumeFloat,
 } from "../services/floatWindowService";
-import { cleanText } from "../services/llmService";
-import { copyAndPaste } from "../services/shortcutService";
+import { cleanText, resolveIntelligence } from "../services/llmService";
+import { type PasteOutcome, copyAndPaste, shortcutToBadges } from "../services/shortcutService";
 import { saveTranscript } from "../services/storageService";
-import { getSTTConfig, transcribeChunk } from "../services/sttService";
+import { checkBackgroundSTTReady, getSTTConfig, transcribeChunk } from "../services/sttService";
 import type { STTConfig } from "../services/sttService";
 import { useRecordingStore } from "../stores/recordingStore";
 import { useSettingsStore } from "../stores/settingsStore";
 
 export type QuickRecordStatus = "idle" | "recording" | "paused" | "processing";
 export type QuickRecordResult = "pasted" | "copied" | "failed" | "cancelled" | null;
+/** Why a quick record didn't go as expected, written for the user. */
+export type QuickRecordNotice = FloatNotice;
+
+interface SessionOutcome {
+  result: QuickRecordResult;
+  notice: QuickRecordNotice | null;
+}
 
 const SILENCE_THRESHOLD = 0.01;
 const AUTO_STOP_SILENCE_MS = 3_000;
 
-export function resolveIntelligenceConfig(settings: ReturnType<typeof useSettingsStore.getState>): {
-  apiKey: string;
-  model: string;
-  baseUrl: string | undefined;
-} {
-  const {
-    intelligenceProvider,
-    openaiApiKey,
-    groqApiKey,
-    intelligenceModel,
-    customIntelligenceEndpoint,
-    customIntelligenceApiKey,
-    customIntelligenceModel,
-  } = settings;
-
-  if (intelligenceProvider === "openai") {
-    return {
-      apiKey: openaiApiKey,
-      model: intelligenceModel,
-      baseUrl: OPENAI_API_URL,
-    };
-  }
-  if (intelligenceProvider === "custom") {
-    return {
-      apiKey: customIntelligenceApiKey,
-      model: customIntelligenceModel || intelligenceModel,
-      baseUrl: customIntelligenceEndpoint || undefined,
-    };
-  }
-  return { apiKey: groqApiKey, model: intelligenceModel, baseUrl: undefined };
-}
-
+/**
+ * Run the selected actions on dictated text. Without a usable Intelligence provider the text
+ * comes back unedited and `onError` stays silent: Settings and the action picker explain it.
+ */
 export async function runEnabledActions(
   text: string,
   tone: ReturnType<typeof useRecordingStore.getState>["toneMode"],
   lang: string,
-  settings: ReturnType<typeof useSettingsStore.getState>
+  settings: ReturnType<typeof useSettingsStore.getState>,
+  onError?: (err: unknown) => void
 ): Promise<string> {
   const { selectedActionIds } = useRecordingStore.getState();
 
@@ -70,59 +56,65 @@ export async function runEnabledActions(
     .filter((a): a is NonNullable<typeof a> => !!a && a.enabled);
 
   if (actionsToRun.length === 0) return text;
-  if (text.trim().split(/\s+/).filter(Boolean).length < 5) return text;
+  if (countWords(text) < MIN_WORDS_FOR_CLEANUP) return text;
 
-  const { apiKey, model, baseUrl } = resolveIntelligenceConfig(settings);
-  if (!apiKey && settings.intelligenceProvider !== "custom") return text;
+  const intelligence = resolveIntelligence(settings);
+  if (!intelligence.ready) return text;
 
+  const language = { code: lang, name: getCustomName(lang, settings.languages) };
   let result = text;
   for (const action of actionsToRun) {
     try {
-      result = await cleanText(result, tone, lang, apiKey, model, baseUrl, action.prompt);
-    } catch {
-      // action failed — keep current text and continue
+      result = await cleanText(result, tone, language, intelligence.config, action.prompt);
+    } catch (err) {
+      // Action failed: keep current text and continue
+      onError?.(err);
     }
   }
   return result;
 }
 
-async function emitFloatStatus(status: string) {
-  try {
-    const { emit } = await import("@tauri-apps/api/event");
-    await emit("recording-status", { status });
-  } catch {
-    // Not in Tauri
-  }
+function errorMessage(err: unknown): string {
+  return err instanceof Error ? err.message : String(err);
 }
 
-async function resetOrHideFloat() {
-  if (useSettingsStore.getState().alwaysShowFloatWidget) {
-    await emitFloatStatus("idle");
-  } else {
-    await hideVolumeFloat();
-  }
+function sendFloatConfig(): Promise<void> {
+  const settings = useSettingsStore.getState();
+  return sendToFloat("float-config", {
+    bg: settings.floatWidgetBg,
+    opacity: settings.floatWidgetOpacity,
+    textColor: settings.floatWidgetTextColor,
+    shortcut: settings.dictationShortcut ? shortcutToBadges(settings.dictationShortcut) : [],
+    alwaysShow: settings.alwaysShowFloatWidget,
+  });
 }
 
-async function emitFloatConfig(): Promise<void> {
-  try {
-    const { emit } = await import("@tauri-apps/api/event");
-    const {
-      floatWidgetBg: bg,
-      floatWidgetOpacity: opacity,
-      floatWidgetTextColor: textColor,
-    } = useSettingsStore.getState();
-    await emit("float-config", { bg, opacity, textColor });
-  } catch {
-    // Not in Tauri
-  }
+/** Return the float to its resting state: idle when it is always shown, else hidden. */
+async function restFloat(): Promise<void> {
+  if (!useSettingsStore.getState().alwaysShowFloatWidget) return hideVolumeFloat();
+  await sendToFloat("recording-status", { status: "idle" });
+  await showVolumeFloat();
 }
 
-async function reshowFloatIfAlwaysOn() {
-  if (useSettingsStore.getState().alwaysShowFloatWidget) {
-    await showVolumeFloat();
-    await emitFloatConfig();
-    await emitFloatStatus("idle");
+async function writeClipboard(text: string): Promise<void> {
+  const { writeText } = await import("@tauri-apps/plugin-clipboard-manager");
+  await writeText(text);
+}
+
+/** Paste shortcut as the user sees it on their keyboard. */
+function pasteKeys(): string {
+  const badges = shortcutToBadges("CommandOrControl+V");
+  return badges.join(badges[0] === "⌘" ? "" : "+");
+}
+
+/** Whether the user can type into this element. */
+function isTextField(el: HTMLElement | null): boolean {
+  if (el instanceof HTMLTextAreaElement) return !el.readOnly && !el.disabled;
+  if (el instanceof HTMLInputElement) {
+    // Only text-like inputs have a selection
+    return el.selectionStart !== null && !el.readOnly && !el.disabled;
   }
+  return el?.isContentEditable ?? false;
 }
 
 /**
@@ -132,7 +124,8 @@ async function reshowFloatIfAlwaysOn() {
  * element can't accept text (caller should fall back to clipboard).
  */
 function insertTextIntoFocusedEl(el: HTMLElement | null, text: string): boolean {
-  if (!el) return false;
+  // Also when its page was left during the recording
+  if (!el?.isConnected || !isTextField(el)) return false;
   if (el instanceof HTMLTextAreaElement || el instanceof HTMLInputElement) {
     el.focus();
     const start = el.selectionStart ?? el.value.length;
@@ -160,10 +153,12 @@ function insertTextIntoFocusedEl(el: HTMLElement | null, text: string): boolean 
 export function useQuickRecord() {
   const [status, setStatus] = useState<QuickRecordStatus>("idle");
   const [result, setResult] = useState<QuickRecordResult>(null);
+  const [notice, setNotice] = useState<QuickRecordNotice | null>(null);
   const alwaysShowFloatWidget = useSettingsStore((s) => s.alwaysShowFloatWidget);
   const floatWidgetBg = useSettingsStore((s) => s.floatWidgetBg);
   const floatWidgetOpacity = useSettingsStore((s) => s.floatWidgetOpacity);
   const floatWidgetTextColor = useSettingsStore((s) => s.floatWidgetTextColor);
+  const dictationShortcut = useSettingsStore((s) => s.dictationShortcut);
 
   const chunkPromisesRef = useRef<Promise<void>[]>([]);
   const completedTextsRef = useRef<Map<number, string>>(new Map());
@@ -171,34 +166,58 @@ export function useQuickRecord() {
   const rawTextRef = useRef("");
   const durationRef = useRef(0);
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  // True from start() until the session has been fully cleaned up.
+  const busyRef = useRef(false);
+  // True while audio is wanted, i.e. until stop() or cancel().
   const sessionActiveRef = useRef(false);
+  const cancelledRef = useRef(false);
+  // Settles once the current session's recorder is running or failed to start.
+  const setupRef = useRef<Promise<void>>(Promise.resolve());
+  // First thing that went wrong in this session.
+  const failureRef = useRef<string | null>(null);
+  // Whether there was any sound since the last chunk was cut.
+  const heardSinceChunkRef = useRef(false);
   const isPausedRef = useRef(false);
   const lastActivityRef = useRef<number>(Date.now());
   const autoStopTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
-  // Stores all session-scoped Tauri event unlisteners
+  // Stores all session-scoped float event unlisteners
   const sessionListenersRef = useRef<Array<() => void>>([]);
-  // True when recording started with Swor frontmost → insert into Swor's own field.
+  // True when the text goes into Swor's own field rather than another app.
   const selfTargetRef = useRef(false);
   // The editable element focused at record start (paste-at-origin target).
   const focusedElRef = useRef<HTMLElement | null>(null);
 
+  const statusRef = useRef(status);
+  statusRef.current = status;
+
   // Show/hide widget when always-show setting changes
   useEffect(() => {
-    if (alwaysShowFloatWidget) {
-      void showVolumeFloat();
-      void emitFloatConfig();
-      void emitFloatStatus("idle");
-    } else if (!sessionActiveRef.current) {
-      void hideVolumeFloat();
-    }
+    if (alwaysShowFloatWidget) void showVolumeFloat();
+    else if (!busyRef.current) void hideVolumeFloat();
   }, [alwaysShowFloatWidget]);
 
-  // Push float config to float window whenever any visual setting changes
+  // Push float config whenever a setting it displays changes
+  // biome-ignore lint/correctness/useExhaustiveDependencies: sendFloatConfig reads these from the store
   useEffect(() => {
-    void emitFloatConfig();
-  }, [floatWidgetBg, floatWidgetOpacity, floatWidgetTextColor]);
+    void sendFloatConfig();
+  }, [
+    alwaysShowFloatWidget,
+    dictationShortcut,
+    floatWidgetBg,
+    floatWidgetOpacity,
+    floatWidgetTextColor,
+  ]);
 
-  function stopTimer() {
+  // The float's page can load after the pushes above or reload, so it asks when ready
+  useEffect(() => {
+    const sendState = () => {
+      void sendFloatConfig();
+      void sendToFloat("recording-status", { status: statusRef.current });
+    };
+    return onFloatRequest("float-ready", sendState, sendState);
+  }, []);
+
+  const stopTimer = useCallback(() => {
     if (timerRef.current !== null) {
       clearInterval(timerRef.current);
       timerRef.current = null;
@@ -207,16 +226,16 @@ export function useQuickRecord() {
       clearInterval(autoStopTimerRef.current);
       autoStopTimerRef.current = null;
     }
-  }
+  }, []);
 
-  function cleanupSessionListeners() {
+  const cleanupSessionListeners = useCallback(() => {
     for (const unlisten of sessionListenersRef.current) unlisten();
     sessionListenersRef.current = [];
-  }
+  }, []);
 
-  function appendText(text: string) {
+  const appendText = useCallback((text: string) => {
     rawTextRef.current = rawTextRef.current ? `${rawTextRef.current} ${text.trim()}` : text.trim();
-  }
+  }, []);
 
   const tryFlushInOrder = useCallback(() => {
     while (completedTextsRef.current.has(nextToAppendRef.current)) {
@@ -224,141 +243,179 @@ export function useQuickRecord() {
       if (text) appendText(text);
       nextToAppendRef.current++;
     }
-  }, []);
+  }, [appendText]);
 
   async function processChunk(blob: Blob, index: number, config: STTConfig): Promise<void> {
-    async function attempt(): Promise<string> {
-      return transcribeChunk(blob, config, index);
-    }
+    let text = "";
     try {
-      const text = await attempt();
-      completedTextsRef.current.set(index, text);
-      tryFlushInOrder();
-    } catch {
-      try {
-        const text = await attempt();
-        completedTextsRef.current.set(index, text);
-        tryFlushInOrder();
-      } catch {
-        completedTextsRef.current.set(index, `[chunk ${index + 1} unavailable]`);
-        tryFlushInOrder();
-      }
+      text = await transcribeChunk(blob, config, index).catch(() =>
+        transcribeChunk(blob, config, index)
+      );
+    } catch (err) {
+      // Contributes no text: the failure is reported when the session ends
+      failureRef.current ??= errorMessage(err);
     }
+    completedTextsRef.current.set(index, text);
+    tryFlushInOrder();
   }
 
+  /** The only way a session ends, so nothing acquired by start() can stay behind. */
+  const endSession = useCallback(
+    async (outcome: SessionOutcome): Promise<void> => {
+      sessionActiveRef.current = false;
+      isPausedRef.current = false;
+      stopTimer();
+      cleanupSessionListeners();
+      try {
+        // Before releasing the activity: this page may be suspended right after
+        if (outcome.notice) await showFloatNotice(outcome.notice);
+        else await restFloat();
+      } finally {
+        await Promise.all([exitRecordingKeepalive(), endRecordingActivity()]);
+        setResult(outcome.result);
+        setNotice(outcome.notice);
+        setStatus("idle");
+        busyRef.current = false;
+      }
+    },
+    [cleanupSessionListeners, stopTimer]
+  );
+
+  /** Put the text where the cursor was at record start. Rejects if it ended up nowhere. */
+  async function deliverText(text: string, keepInClipboard: boolean): Promise<PasteOutcome> {
+    if (selfTargetRef.current) {
+      // Paste-at-origin: insert straight into Swor's own focused field.
+      // No clipboard round-trip, no app switch.
+      await hideVolumeFloat();
+      if (insertTextIntoFocusedEl(focusedElRef.current, text)) return { result: "pasted" };
+      await writeClipboard(text);
+      return { result: "copied", reason: "No text field was selected in Swor." };
+    }
+
+    // External app: copyAndPaste writes to clipboard, then hide_and_paste
+    // atomically hides float → restores focus → waits → Cmd+V (Rust-side).
+    const outcome = await copyAndPaste(text);
+    if (!keepInClipboard && outcome.result === "pasted") {
+      await writeClipboard("").catch(() => {});
+    }
+    return outcome;
+  }
+
+  /** Clean up, paste and save what was transcribed. */
+  async function finishDictation(): Promise<SessionOutcome> {
+    const rawText = rawTextRef.current;
+    const failure = failureRef.current;
+
+    if (!rawText.trim()) {
+      if (failure === null) return { result: null, notice: null };
+      return { result: "failed", notice: { kind: "error", message: failure } };
+    }
+
+    const settings = useSettingsStore.getState();
+    const { language: lang, toneMode: tone } = useRecordingStore.getState();
+
+    let kind: QuickRecordNotice["kind"] = "info";
+    const messages: string[] = [];
+    if (failure !== null) {
+      kind = "error";
+      messages.push(`Part of the recording couldn't be transcribed: ${failure}`);
+    }
+
+    const cleanupFailures: string[] = [];
+    const finalText = await runEnabledActions(rawText, tone, lang, settings, (err) => {
+      cleanupFailures.push(errorMessage(err));
+    });
+    if (cleanupFailures.length > 0) {
+      messages.push(`AI cleanup didn't finish, so the text may be unedited: ${cleanupFailures[0]}`);
+    }
+
+    let result: QuickRecordResult;
+    try {
+      const outcome = await deliverText(finalText, settings.keepInClipboard);
+      result = outcome.result;
+      if (outcome.result === "copied") {
+        messages.unshift(
+          `Couldn't paste. The text is on your clipboard: press ${pasteKeys()} to paste it. ${outcome.reason}`
+        );
+      }
+    } catch (err) {
+      result = "failed";
+      kind = "error";
+      messages.unshift(`Couldn't paste or copy the text: ${errorMessage(err)}`);
+    }
+
+    if (settings.autoSaveHistory) {
+      try {
+        await saveTranscript({
+          id: crypto.randomUUID(),
+          createdAt: new Date().toISOString(),
+          durationSeconds: durationRef.current,
+          language: lang,
+          languageName: getCustomName(lang, settings.languages),
+          toneMode: tone,
+          rawText,
+          cleanText: finalText,
+          wordCount: countWords(finalText),
+          plan: "free",
+        });
+        globalThis.dispatchEvent(new CustomEvent("transcript-saved"));
+        if (result === "failed") messages.push("It is saved in History.");
+      } catch (err) {
+        messages.push(`Couldn't save to History: ${errorMessage(err)}`);
+      }
+    }
+
+    return {
+      result,
+      notice: messages.length > 0 ? { kind, message: messages.join("\n") } : null,
+    };
+  }
+
+  // biome-ignore lint/correctness/useExhaustiveDependencies: finishDictation only reads refs and stores
   const stop = useCallback(async (): Promise<void> => {
     if (!sessionActiveRef.current) return;
     sessionActiveRef.current = false;
     isPausedRef.current = false;
-
     setStatus("processing");
     stopTimer();
     cleanupSessionListeners();
 
-    const duration = durationRef.current;
-
-    await emitFloatStatus("processing");
-    await audioRecorderSvc.stopRecording();
-    await Promise.allSettled(chunkPromisesRef.current);
-    tryFlushInOrder();
-
-    const rawText = rawTextRef.current;
-
-    if (!rawText.trim()) {
-      await resetOrHideFloat();
-      setStatus("idle");
-      return;
-    }
-
+    let outcome: SessionOutcome;
     try {
-      const settings = useSettingsStore.getState();
-      const lang = useRecordingStore.getState().language;
-      const tone = useRecordingStore.getState().toneMode;
-
-      const finalText = await runEnabledActions(rawText, tone, lang, settings);
-
-      let pasteResult: QuickRecordResult;
-      if (selfTargetRef.current) {
-        // Paste-at-origin: insert straight into Swor's own focused field.
-        // No clipboard round-trip, no app switch.
-        await hideVolumeFloat();
-        if (insertTextIntoFocusedEl(focusedElRef.current, finalText)) {
-          pasteResult = "pasted";
-        } else {
-          // Field couldn't accept text — fall back to the clipboard.
-          try {
-            const { writeText } = await import("@tauri-apps/plugin-clipboard-manager");
-            await writeText(finalText);
-          } catch {
-            // ignore
-          }
-          pasteResult = "copied";
-        }
-      } else {
-        // External app: copyAndPaste writes to clipboard, then hide_and_paste
-        // atomically hides float → restores focus → waits → Cmd+V (Rust-side).
-        pasteResult = await copyAndPaste(finalText);
-
-        // If keepInClipboard is off and paste succeeded, wipe the clipboard.
-        if (!settings.keepInClipboard && pasteResult === "pasted") {
-          try {
-            const { writeText } = await import("@tauri-apps/plugin-clipboard-manager");
-            await writeText("");
-          } catch {
-            // ignore
-          }
-        }
-      }
-
-      if (settings.autoSaveHistory) {
-        await saveTranscript({
-          id: crypto.randomUUID(),
-          createdAt: new Date().toISOString(),
-          durationSeconds: duration,
-          language: lang,
-          toneMode: tone,
-          rawText,
-          cleanText: finalText,
-          wordCount: finalText
-            .trim()
-            .split(/\s+/)
-            .filter((w) => w.length > 0).length,
-          plan: "free",
-        });
-        globalThis.dispatchEvent(new CustomEvent("transcript-saved"));
-      }
-
-      setResult(pasteResult);
-      await reshowFloatIfAlwaysOn();
-    } catch {
-      setResult("failed");
+      await sendToFloat("recording-status", { status: "processing" });
+      // Stopping a recorder that is still starting would leave it running
+      await setupRef.current;
+      await audioRecorderSvc.stopRecording();
+      await Promise.allSettled(chunkPromisesRef.current);
+      tryFlushInOrder();
+      outcome = await finishDictation();
+    } catch (err) {
+      outcome = { result: "failed", notice: { kind: "error", message: errorMessage(err) } };
     }
-
-    await exitRecordingKeepalive();
-    await endRecordingActivity();
-    setStatus("idle");
-  }, [tryFlushInOrder]);
+    await endSession(outcome);
+  }, [cleanupSessionListeners, endSession, stopTimer, tryFlushInOrder]);
 
   const cancel = useCallback(async (): Promise<void> => {
     if (!sessionActiveRef.current) return;
     sessionActiveRef.current = false;
-    isPausedRef.current = false;
+    cancelledRef.current = true;
     stopTimer();
     cleanupSessionListeners();
-    await audioRecorderSvc.stopRecording();
-    await resetOrHideFloat();
-    await exitRecordingKeepalive();
-    await endRecordingActivity();
-    setResult("cancelled");
-    setStatus("idle");
-  }, []);
+    try {
+      await restFloat();
+      await setupRef.current;
+      await audioRecorderSvc.stopRecording();
+    } finally {
+      await endSession({ result: "cancelled", notice: null });
+    }
+  }, [cleanupSessionListeners, endSession, stopTimer]);
 
   const pause = useCallback(async (): Promise<void> => {
     if (!sessionActiveRef.current || isPausedRef.current) return;
     isPausedRef.current = true;
     audioRecorderSvc.pauseRecording();
     setStatus("paused");
-    await emitFloatStatus("paused");
+    await sendToFloat("recording-status", { status: "paused" });
   }, []);
 
   const resume = useCallback(async (): Promise<void> => {
@@ -367,44 +424,25 @@ export function useQuickRecord() {
     lastActivityRef.current = Date.now(); // Reset silence timer on resume
     audioRecorderSvc.resumeRecording();
     setStatus("recording");
-    await emitFloatStatus("recording");
+    await sendToFloat("recording-status", { status: "recording" });
   }, []);
 
-  const start = useCallback(async (): Promise<void> => {
-    const settings = useSettingsStore.getState();
-    const lang = useRecordingStore.getState().language;
-    const config = getSTTConfig(settings, lang);
-
-    if (config.provider === "device") {
-      setResult("failed");
-      return;
-    }
-
-    // Reset state
-    chunkPromisesRef.current = [];
-    completedTextsRef.current = new Map();
-    nextToAppendRef.current = 0;
-    rawTextRef.current = "";
-    durationRef.current = 0;
-    isPausedRef.current = false;
-    lastActivityRef.current = Date.now();
-    sessionActiveRef.current = true;
-
-    setStatus("recording");
-    setResult(null);
-
+  /** Everything from taking focus to a running recorder. Rejects if the mic can't start. */
+  async function setUpRecording(config: STTConfig, fromFloat: boolean): Promise<void> {
     // Keep background timers alive for the whole session (works even when Swor
     // is behind another app or hidden to tray).
     await beginRecordingActivity();
 
     // Capture the editable field focused right now (paste-at-origin for in-Swor
-    // dictation). Done BEFORE showing the float, which may steal focus.
+    // dictation).
     const active = document.activeElement;
     focusedElRef.current = active instanceof HTMLElement ? active : null;
 
-    // Save the frontmost app BEFORE showing float (which may steal focus).
-    // Returns true when Swor itself is frontmost → paste into Swor's own field.
-    selfTargetRef.current = await saveFocus();
+    // Choose the paste target BEFORE showing the float.
+    selfTargetRef.current = await saveFocus({
+      fromFloat,
+      inTextField: isTextField(focusedElRef.current),
+    });
 
     // When recording into ANOTHER app, Swor goes to the background and WebKit
     // would suspend its page (timer stuck at 00:00). Keep it alive with an
@@ -414,29 +452,53 @@ export function useQuickRecord() {
     }
 
     await showVolumeFloat();
-    await emitFloatConfig();
-    await emitFloatStatus("recording");
-
-    // Register session-scoped float window event listeners
-    try {
-      const { listen } = await import("@tauri-apps/api/event");
-      const [unlistenCancel, unlistenStop, unlistenPause, unlistenResume] = await Promise.all([
-        listen("cancel-recording", () => void cancel()),
-        listen("stop-recording", () => void stop()),
-        listen("pause-recording", () => void pause()),
-        listen("resume-recording", () => void resume()),
-      ]);
-      sessionListenersRef.current = [unlistenCancel, unlistenStop, unlistenPause, unlistenResume];
-    } catch {
-      // Not in Tauri — no float window events
+    await sendFloatConfig();
+    // stop() may already have moved the float on
+    if (sessionActiveRef.current) {
+      await sendToFloat("recording-status", { status: "recording" });
+      sessionListenersRef.current = [
+        onFloatRequest("cancel-recording", () => void cancel()),
+        onFloatRequest("stop-recording", () => void stop()),
+        onFloatRequest("pause-recording", () => void pause()),
+        onFloatRequest("resume-recording", () => void resume()),
+      ];
     }
 
-    // Duration timer — only ticks when not paused
+    await audioRecorderSvc.startRecording(
+      (blob, index) => {
+        if (cancelledRef.current) return;
+        // The last chunk arrives after stop(). When nothing was said since the
+        // previous one, skip it: speech models invent text for silence.
+        if (!heardSinceChunkRef.current) {
+          completedTextsRef.current.set(index, "");
+          return;
+        }
+        heardSinceChunkRef.current = false;
+        chunkPromisesRef.current.push(processChunk(blob, index, config));
+      },
+      {
+        onVolumeLevel: (level: number) => {
+          if (!sessionActiveRef.current || isPausedRef.current) return;
+          if (level > SILENCE_THRESHOLD) {
+            lastActivityRef.current = Date.now();
+            heardSinceChunkRef.current = true;
+          }
+          void sendToFloat("volume-level", { level, elapsed: durationRef.current });
+        },
+      }
+    );
+
+    if (!sessionActiveRef.current) return;
+
+    // Only now: waiting for the microphone permission prompt is not silence
+    lastActivityRef.current = Date.now();
+
+    // Duration timer: only ticks when not paused
     timerRef.current = setInterval(() => {
       if (!isPausedRef.current) durationRef.current += 1;
     }, 1_000);
 
-    // Auto-stop on 3s silence — skipped while paused
+    // Auto-stop on 3s silence, skipped while paused
     autoStopTimerRef.current = setInterval(() => {
       if (
         sessionActiveRef.current &&
@@ -446,63 +508,71 @@ export function useQuickRecord() {
         void stop();
       }
     }, 500);
+  }
 
-    try {
-      await audioRecorderSvc.startRecording(
-        (blob, index) => {
-          if (!sessionActiveRef.current) return;
-          const promise = processChunk(blob, index, config);
-          chunkPromisesRef.current.push(promise);
-        },
-        {
-          onVolumeLevel: (level: number) => {
-            if (!sessionActiveRef.current || isPausedRef.current) return;
-            if (level > SILENCE_THRESHOLD) {
-              lastActivityRef.current = Date.now();
-            }
-            void (async () => {
-              try {
-                const { emit } = await import("@tauri-apps/api/event");
-                await emit("volume-level", {
-                  level,
-                  elapsed: durationRef.current,
-                });
-              } catch {
-                // Not in Tauri — ignore
-              }
-            })();
-          },
-        }
+  // biome-ignore lint/correctness/useExhaustiveDependencies: setUpRecording only uses refs and the callbacks below
+  const start = useCallback(
+    async (source: "shortcut" | "float" = "shortcut"): Promise<void> => {
+      if (busyRef.current) return;
+      busyRef.current = true;
+      setResult(null);
+      setNotice(null);
+
+      const config = getSTTConfig(
+        useSettingsStore.getState(),
+        useRecordingStore.getState().language
       );
-    } catch {
-      sessionActiveRef.current = false;
+      try {
+        await checkBackgroundSTTReady(config);
+      } catch (err) {
+        await endSession({
+          result: "failed",
+          notice: { kind: "error", message: errorMessage(err) },
+        });
+        return;
+      }
+
+      // Reset state
+      chunkPromisesRef.current = [];
+      completedTextsRef.current = new Map();
+      nextToAppendRef.current = 0;
+      rawTextRef.current = "";
+      durationRef.current = 0;
       isPausedRef.current = false;
-      stopTimer();
-      cleanupSessionListeners();
-      await resetOrHideFloat();
-      setResult("failed");
-      setStatus("idle");
-    }
-  }, [cancel, pause, resume, stop, tryFlushInOrder]);
+      cancelledRef.current = false;
+      failureRef.current = null;
+      heardSinceChunkRef.current = false;
+      sessionActiveRef.current = true;
+      setStatus("recording");
+
+      const setup = setUpRecording(config, source === "float").catch((err: unknown) => {
+        failureRef.current = audioRecorderSvc.describeMicError(err);
+      });
+      setupRef.current = setup;
+      await setup;
+
+      // If stop() or cancel() came in meanwhile, it is waiting to end the session
+      if (failureRef.current !== null && sessionActiveRef.current) {
+        sessionActiveRef.current = false;
+        await endSession({
+          result: "failed",
+          notice: { kind: "error", message: failureRef.current },
+        });
+      }
+    },
+    [cancel, endSession, pause, resume, stop]
+  );
 
   // Listen for mic-click start events from the float window (always-show mode)
   useEffect(() => {
     if (!alwaysShowFloatWidget) return;
-    let unlisten: (() => void) | null = null;
-    void (async () => {
-      try {
-        const { listen } = await import("@tauri-apps/api/event");
-        unlisten = await listen("start-recording", () => {
-          if (!sessionActiveRef.current) void start();
-        });
-      } catch {
-        // Not in Tauri
-      }
-    })();
-    return () => unlisten?.();
+    return onFloatRequest("start-recording", () => void start("float"));
   }, [alwaysShowFloatWidget, start]);
 
-  const clearResult = useCallback(() => setResult(null), []);
+  const clearResult = useCallback(() => {
+    setResult(null);
+    setNotice(null);
+  }, []);
 
-  return { start, stop, cancel, pause, resume, status, result, clearResult };
+  return { start, stop, cancel, pause, resume, status, result, notice, clearResult };
 }

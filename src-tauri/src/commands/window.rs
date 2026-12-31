@@ -1,6 +1,6 @@
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicUsize, Ordering};
 use serde::{Deserialize, Serialize};
-use tauri::{AppHandle, Manager};
+use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, WebviewWindow};
 
 #[derive(Serialize, Deserialize)]
 struct FloatPosition {
@@ -30,7 +30,7 @@ fn load_position(app: &AppHandle) -> Option<FloatPosition> {
     serde_json::from_str(&data).ok()
 }
 
-// Only set the default position once — user's dragged position is kept.
+// Only set the default position once: the user's dragged position is kept.
 static POSITIONED: AtomicBool = AtomicBool::new(false);
 
 // Stores the NSObjectProtocol activity token (as raw pointer) to end it later.
@@ -43,12 +43,12 @@ static TRAY_HIDDEN: AtomicBool = AtomicBool::new(false);
 
 // Activity token held for the duration of a recording session, with
 // NSActivityLatencyCritical so macOS won't throttle/coalesce the timers that
-// drive volume metering, silence detection, and chunk rotation — even when Swor
+// drive volume metering, silence detection and chunk rotation, even when Swor
 // is in the background behind another app. 0 = no active token.
 static REC_ACTIVITY_TOKEN: AtomicUsize = AtomicUsize::new(0);
 
 /// Begin a latency-critical activity so background timers keep firing while
-/// recording. Idempotent — a second call with one already active is a no-op.
+/// recording. Idempotent: a second call with one already active is a no-op.
 #[tauri::command]
 pub fn begin_recording_activity() {
     #[cfg(target_os = "macos")]
@@ -73,7 +73,7 @@ pub fn begin_recording_activity() {
 
 /// Keep the main window alive while recording in the background.
 ///
-/// WebKit fully SUSPENDS a page whose window is occluded/backgrounded — timers
+/// WebKit fully SUSPENDS a page whose window is occluded/backgrounded. Timers
 /// stop, so dictation freezes (timer stuck at 00:00). To prevent that we make
 /// the main window an invisible, click-through, floating-level overlay: it stays
 /// geometrically on top (never occluded → page stays "visible" → not suspended),
@@ -113,7 +113,7 @@ pub fn exit_recording_keepalive(app: AppHandle) {
                 unsafe {
                     let ns_win = ns_win as *mut Object;
                     if TRAY_HIDDEN.load(Ordering::Relaxed) {
-                        // Still hidden to tray — keep invisible + click-through and
+                        // Still hidden to tray: keep invisible + click-through and
                         // KEEP floating level so the idle window stays non-occluded
                         // (page alive) to receive the next global shortcut.
                         let _: () = msg_send![ns_win, setLevel: 3i64];
@@ -156,19 +156,16 @@ pub fn end_recording_activity() {
 use std::sync::Mutex;
 static MAIN_WINDOW_POS: Mutex<Option<(i32, i32)>> = Mutex::new(None);
 
-// PID of the app that was frontmost when recording started.
-// 0 = not captured. i32 because macOS PIDs are signed.
+// PID of the app that receives the paste, chosen when recording started.
+// 0 = none. i32 because macOS PIDs are signed.
 // pub(crate) so paste.rs can access it for atomic restore+paste.
 pub(crate) static PREV_APP_PID: AtomicI32 = AtomicI32::new(0);
 
 // Continuously-tracked PID of the most recent frontmost app that is NOT Swor.
-// A background poller keeps this current, so paste always has a real target
-// even when recording is triggered while Swor itself is frontmost.
-pub(crate) static LAST_EXTERNAL_PID: AtomicI32 = AtomicI32::new(0);
-
-// True when Swor itself was frontmost at record start → paste into Swor's own
-// focused field instead of restoring an external app ("paste at origin").
-pub(crate) static SELF_TARGET: AtomicBool = AtomicBool::new(false);
+// A background poller keeps this current, so the float has a real target even when
+// Swor itself is frontmost.
+#[cfg(target_os = "macos")]
+static LAST_EXTERNAL_PID: AtomicI32 = AtomicI32::new(0);
 
 /// Spawn a background thread that records the last non-Swor frontmost app PID.
 /// Call once at app setup. macOS only.
@@ -187,10 +184,11 @@ pub fn start_frontmost_tracker() {
 
 /// Returns the PID of the current frontmost application (macOS only).
 #[cfg(target_os = "macos")]
-fn frontmost_app_pid() -> Option<i32> {
+pub(crate) fn frontmost_app_pid() -> Option<i32> {
     use objc::{class, msg_send, sel, sel_impl};
     use objc::runtime::Object;
-    unsafe {
+    // Also called from threads that have no autorelease pool of their own
+    objc::rc::autoreleasepool(|| unsafe {
         let ws: *mut Object = msg_send![class!(NSWorkspace), sharedWorkspace];
         let front: *mut Object = msg_send![ws, frontmostApplication];
         if front.is_null() {
@@ -198,75 +196,177 @@ fn frontmost_app_pid() -> Option<i32> {
         }
         let pid: i32 = msg_send![front, processIdentifier];
         Some(pid)
-    }
+    })
 }
 
-/// Activates the application identified by `pid` (macOS only).
+/// Run `f` with the running application identified by `pid`, if there is one.
 #[cfg(target_os = "macos")]
-pub(crate) fn activate_app_pid(pid: i32) {
+fn with_running_app<T>(pid: i32, f: impl FnOnce(*mut objc::runtime::Object) -> T) -> Option<T> {
     use objc::{class, msg_send, sel, sel_impl};
     use objc::runtime::Object;
-    unsafe {
-        let ws: *mut Object = msg_send![class!(NSWorkspace), sharedWorkspace];
-        let apps: *mut Object = msg_send![ws, runningApplications];
-        let count: usize = msg_send![apps, count];
-        for i in 0..count {
-            let app: *mut Object = msg_send![apps, objectAtIndex: i];
-            let app_pid: i32 = msg_send![app, processIdentifier];
-            if app_pid == pid {
-                // NSApplicationActivateIgnoringOtherApps = 2
-                let _: () = msg_send![app, activateWithOptions: 2u64];
-                break;
+    if pid <= 0 {
+        return None;
+    }
+    objc::rc::autoreleasepool(|| {
+        let app: *mut Object = unsafe {
+            msg_send![class!(NSRunningApplication), runningApplicationWithProcessIdentifier: pid]
+        };
+        (!app.is_null()).then(|| f(app))
+    })
+}
+
+/// Make the application identified by `pid` the active one. Leaves it alone if it
+/// already is. Returns false if it is no longer running (macOS only).
+#[cfg(target_os = "macos")]
+pub(crate) fn activate_app_pid(pid: i32) -> bool {
+    use objc::{msg_send, sel, sel_impl};
+    with_running_app(pid, |app| {
+        if frontmost_app_pid() != Some(pid) {
+            // NSApplicationActivateIgnoringOtherApps = 2
+            let _: () = unsafe { msg_send![app, activateWithOptions: 2u64] };
+        }
+    })
+    .is_some()
+}
+
+/// Where dictated text goes.
+#[cfg(any(target_os = "macos", test))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PasteTarget {
+    /// The field focused in Swor's main window.
+    Swor,
+    /// Another app, by PID.
+    App(i32),
+    /// No app is known: the text stays on the clipboard.
+    Nowhere,
+}
+
+/// Choose the paste target when a recording starts. `last_external` is the last app
+/// other than Swor that was frontmost (0 if none). `in_swor_field` tells whether Swor's main
+/// window has the keyboard, with the cursor in a text field.
+#[cfg(any(target_os = "macos", test))]
+fn choose_paste_target(
+    frontmost: Option<i32>,
+    our_pid: i32,
+    last_external: i32,
+    from_float: bool,
+    in_swor_field: bool,
+) -> PasteTarget {
+    match frontmost {
+        Some(pid) if pid == our_pid => {
+            // The float is meant for other apps, so it only targets Swor when the
+            // user is really writing there.
+            if from_float && !in_swor_field && last_external > 0 {
+                PasteTarget::App(last_external)
+            } else {
+                PasteTarget::Swor
             }
         }
+        Some(pid) if pid > 0 => PasteTarget::App(pid),
+        _ if last_external > 0 => PasteTarget::App(last_external),
+        _ => PasteTarget::Nowhere,
     }
 }
 
-/// Save the currently frontmost app's PID — call this BEFORE showing the float window.
-/// Skips saving if the frontmost app is Swor itself (e.g. float window was clicked).
-/// Returns true if Swor itself was frontmost (paste-at-origin into Swor's own
-/// field); false if an external app should receive the paste.
+/// Choose and remember where the dictated text goes: call this BEFORE showing the
+/// float window. `from_float` is true when the float's mic button started the
+/// recording, `in_text_field` when the main window's page has a text field focused.
+///
+/// A start from the float while Swor is frontmost goes to the last other app, unless
+/// the user is writing in Swor's main window. That app is brought back to the front,
+/// so the user sees where the text will go.
+///
+/// Returns true to paste into Swor's own field, false for another app.
 #[tauri::command]
-pub fn save_focus() -> bool {
+pub fn save_focus(app: AppHandle, from_float: bool, in_text_field: bool) -> bool {
     #[cfg(target_os = "macos")]
     {
+        let frontmost = frontmost_app_pid();
         let our_pid = std::process::id() as i32;
-        match frontmost_app_pid() {
-            // Swor is active → paste into Swor's own focused field.
-            Some(pid) if pid == our_pid => {
-                SELF_TARGET.store(true, Ordering::Relaxed);
-                PREV_APP_PID.store(0, Ordering::Relaxed);
-                return true;
-            }
-            // Another app is active → that's the paste target.
-            Some(pid) if pid > 0 => {
-                SELF_TARGET.store(false, Ordering::Relaxed);
-                PREV_APP_PID.store(pid, Ordering::Relaxed);
-                return false;
-            }
-            // Unknown → fall back to last external app the tracker saw.
-            _ => {
-                SELF_TARGET.store(false, Ordering::Relaxed);
-                PREV_APP_PID.store(LAST_EXTERNAL_PID.load(Ordering::Relaxed), Ordering::Relaxed);
-                return false;
-            }
+        let last_external = LAST_EXTERNAL_PID.load(Ordering::Relaxed);
+        let last_external = with_running_app(last_external, |_| last_external).unwrap_or(0);
+        let main_has_keyboard = app
+            .get_webview_window("main")
+            .is_some_and(|win| win.is_focused().unwrap_or(false));
+
+        let target = choose_paste_target(
+            frontmost,
+            our_pid,
+            last_external,
+            from_float,
+            in_text_field && main_has_keyboard,
+        );
+        #[cfg(debug_assertions)]
+        eprintln!(
+            "[focus] from_float={from_float} in_text_field={in_text_field} \
+             main_has_keyboard={main_has_keyboard} frontmost={frontmost:?} swor={our_pid} \
+             last_external={last_external} -> {target:?}"
+        );
+
+        let pid = if let PasteTarget::App(pid) = target { pid } else { 0 };
+        PREV_APP_PID.store(pid, Ordering::Relaxed);
+        if pid > 0 && frontmost == Some(our_pid) {
+            activate_app_pid(pid);
         }
+        target == PasteTarget::Swor
     }
     #[cfg(not(target_os = "macos"))]
-    false
+    {
+        let _ = (app, from_float, in_text_field);
+        false
+    }
 }
 
-/// Re-activate the app that was frontmost when save_focus was last called.
+/// Re-activate the app that save_focus chose.
 /// Call this BEFORE simulating paste so the target app regains focus.
 #[tauri::command]
 pub fn restore_focus() {
     #[cfg(target_os = "macos")]
-    {
-        let pid = PREV_APP_PID.load(Ordering::Relaxed);
-        if pid > 0 {
-            activate_app_pid(pid);
-            PREV_APP_PID.store(0, Ordering::Relaxed);
-        }
+    activate_app_pid(PREV_APP_PID.swap(0, Ordering::Relaxed));
+}
+
+/// Keep clicks on the float from activating Swor, which would take the keyboard away
+/// from the text field the user is dictating into. Call once at app setup.
+///
+/// This is what the non-activating style of an NSPanel does. Tao can only create an
+/// NSWindow. Changing that afterwards doesn't work: the window server keeps the
+/// flag it got when the window was created (a click still activates the app) and
+/// swapping the class breaks AppKit's observers of the window (it crashes when
+/// closed). So the flag is set directly, through AppKit's private setter.
+#[cfg(target_os = "macos")]
+pub fn keep_float_from_activating(app: &AppHandle) {
+    use objc::{msg_send, sel, sel_impl};
+    use objc::runtime::{Object, BOOL, YES};
+    let Some(win) = app.get_webview_window(FLOAT_LABEL) else {
+        return;
+    };
+    let Ok(ns_win) = win.ns_window() else {
+        return;
+    };
+    let ns_win = ns_win as *mut Object;
+    let supported: BOOL =
+        unsafe { msg_send![ns_win, respondsToSelector: sel!(_setPreventsActivation:)] };
+    if supported == YES {
+        let _: () = unsafe { msg_send![ns_win, _setPreventsActivation: YES] };
+        // It has no text input, so it never needs the keyboard. Only done together with
+        // the above: if a click did activate Swor, the main window would get the
+        // keyboard instead and look as if the user had been writing there.
+        let _ = win.set_focusable(false);
+    }
+    #[cfg(debug_assertions)]
+    unsafe {
+        let can_key: BOOL = msg_send![ns_win, canBecomeKeyWindow];
+        let can_main: BOOL = msg_send![ns_win, canBecomeMainWindow];
+        let mask: usize = msg_send![ns_win, styleMask];
+        let behavior: usize = msg_send![ns_win, collectionBehavior];
+        eprintln!(
+            "[focus] float: class={} non_activating={} can_become_key={} can_become_main={} \
+             style_mask={mask:#x} collection_behavior={behavior:#x}",
+            (*ns_win).class().name(),
+            supported == YES,
+            can_key == YES,
+            can_main == YES,
+        );
     }
 }
 
@@ -315,6 +415,17 @@ pub fn show_float_window(app: AppHandle) {
         }
     });
 
+    // `show()` is makeKeyAndOrderFront on macOS, which would take the keyboard
+    // away from Swor's own window when it is the active app. Only order it in.
+    #[cfg(target_os = "macos")]
+    {
+        use objc::{msg_send, sel, sel_impl};
+        use objc::runtime::Object;
+        if let Ok(ns_win) = win.ns_window() {
+            let _: () = unsafe { msg_send![ns_win as *mut Object, orderFrontRegardless] };
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
     let _ = win.show();
     let _ = win.set_always_on_top(true);
 
@@ -337,23 +448,136 @@ pub fn show_float_window(app: AppHandle) {
 
 #[tauri::command]
 pub fn hide_float_window(app: AppHandle) {
-    if let Some(win) = app.get_webview_window("volume-float") {
-        // Persist position so it survives app restarts
-        if let Ok(pos) = win.outer_position() {
-            if let Ok(Some(monitor)) = win.current_monitor() {
-                let scale = monitor.scale_factor();
-                let lx = (pos.x as f64 / scale) as i32;
-                let ly = (pos.y as f64 / scale) as i32;
-                save_position(&app, lx, ly);
-            }
-        }
-        let _ = win.hide();
+    hide_float(&app);
+}
+
+/// Hide the float at its normal size, remember where it was and tell its page so
+/// that it stops all animation work.
+pub(crate) fn hide_float(app: &AppHandle) {
+    let Some(win) = app.get_webview_window(FLOAT_LABEL) else {
+        return;
+    };
+    // Before its first show the window is not at the user's position yet, so
+    // saving here would overwrite the stored one.
+    if !win.is_visible().unwrap_or(false) {
+        return;
     }
+    if let Some(pos) = collapse_float(&win).or_else(|| win.outer_position().ok()) {
+        if let Ok(Some(monitor)) = win.current_monitor() {
+            let scale = monitor.scale_factor();
+            save_position(app, (pos.x as f64 / scale) as i32, (pos.y as f64 / scale) as i32);
+        }
+    }
+    let _ = win.hide();
+    let _ = app.emit_to(FLOAT_LABEL, "float-hidden", ());
+}
+
+const FLOAT_LABEL: &str = "volume-float";
+
+/// Where the float was before it grew for a notice, in physical pixels.
+struct ExpandedFloat {
+    home: PhysicalPosition<i32>,
+    home_size: PhysicalSize<u32>,
+    expanded: PhysicalPosition<i32>,
+}
+
+static EXPANDED_FLOAT: Mutex<Option<ExpandedFloat>> = Mutex::new(None);
+
+/// Top-left corner for the grown float: centred on the pill, growing away from the
+/// nearer (top or bottom) screen edge and kept inside the usable screen area.
+fn expanded_origin(
+    home: PhysicalPosition<i32>,
+    home_size: PhysicalSize<u32>,
+    size: PhysicalSize<u32>,
+    area_pos: PhysicalPosition<i32>,
+    area_size: PhysicalSize<u32>,
+) -> PhysicalPosition<i32> {
+    let (width, height) = (size.width as i32, size.height as i32);
+    let (area_w, area_h) = (area_size.width as i32, area_size.height as i32);
+    let home_h = home_size.height as i32;
+
+    let x = home.x + (home_size.width as i32 - width) / 2;
+    let in_lower_half = home.y + home_h / 2 > area_pos.y + area_h / 2;
+    let y = if in_lower_half { home.y + home_h - height } else { home.y };
+
+    PhysicalPosition::new(
+        x.min(area_pos.x + area_w - width).max(area_pos.x),
+        y.min(area_pos.y + area_h - height).max(area_pos.y),
+    )
+}
+
+fn set_float_size(win: &WebviewWindow, size: PhysicalSize<u32>) {
+    // GTK ignores resize requests on non-resizable windows
+    let toggle_resizable = cfg!(target_os = "linux");
+    if toggle_resizable {
+        let _ = win.set_resizable(true);
+    }
+    let _ = win.set_size(size);
+    if toggle_resizable {
+        let _ = win.set_resizable(false);
+    }
+}
+
+/// Grow the float to `width` x `height` (logical pixels) to fit a notice.
+#[tauri::command]
+pub fn expand_float_window(app: AppHandle, width: f64, height: f64) -> Result<(), String> {
+    let win = app.get_webview_window(FLOAT_LABEL).ok_or("The floating window is missing.")?;
+    let scale = win.scale_factor().map_err(|e| e.to_string())?;
+    let size = tauri::LogicalSize::new(width, height).to_physical::<u32>(scale);
+
+    let mut state = EXPANDED_FLOAT.lock().unwrap_or_else(|e| e.into_inner());
+    // Already grown: keep the original home. Moves are applied asynchronously, so
+    // reading the position back right after a collapse would be unreliable.
+    let (home, home_size) = match state.as_ref() {
+        Some(s) => (s.home, s.home_size),
+        None => (
+            win.outer_position().map_err(|e| e.to_string())?,
+            win.inner_size().map_err(|e| e.to_string())?,
+        ),
+    };
+    let expanded = match win.current_monitor() {
+        Ok(Some(monitor)) => {
+            let area = monitor.work_area();
+            expanded_origin(home, home_size, size, area.position, area.size)
+        }
+        _ => home,
+    };
+
+    set_float_size(&win, size);
+    let _ = win.set_position(expanded);
+    *state = Some(ExpandedFloat { home, home_size, expanded });
+    Ok(())
+}
+
+/// Undo `expand_float_window`. Does nothing when the float has its normal size.
+#[tauri::command]
+pub fn collapse_float_window(app: AppHandle) {
+    if let Some(win) = app.get_webview_window(FLOAT_LABEL) {
+        collapse_float(&win);
+    }
+}
+
+/// Returns the restored position or None if the float was not expanded.
+fn collapse_float(win: &WebviewWindow) -> Option<PhysicalPosition<i32>> {
+    let state = EXPANDED_FLOAT
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .take()?;
+    // Follow the float if it was moved while expanded
+    let moved = win
+        .outer_position()
+        .map(|p| (p.x - state.expanded.x, p.y - state.expanded.y))
+        .unwrap_or((0, 0));
+    let home = PhysicalPosition::new(state.home.x + moved.0, state.home.y + moved.1);
+
+    set_float_size(win, state.home_size);
+    let _ = win.set_position(home);
+    Some(home)
 }
 
 /// Hide the main window and remove from Dock.
 /// Uses setAlphaValue:0 (NOT orderOut/off-screen) so the window stays on-screen
-/// and macOS occlusion reports it "visible" — this keeps WebKit from throttling
+/// and macOS occlusion reports it "visible". This keeps WebKit from throttling
 /// setInterval, so the audio volume loop + chunk timers keep running during
 /// background dictation. The window is made click-through so the invisible
 /// frame can't eat clicks.
@@ -380,7 +604,7 @@ pub fn hide_dock_icon(app: AppHandle) {
                     let yes: BOOL = YES;
                     let _: () = msg_send![ns_win, setIgnoresMouseEvents: yes];
                     // Float above other apps so the invisible window is NEVER
-                    // occluded — otherwise WebKit suspends the page while idle
+                    // occluded. Otherwise WebKit suspends the page while idle
                     // in the tray and the global-shortcut JS callback dies, so
                     // Alt+D could never start a recording. NSFloatingWindowLevel = 3.
                     let _: () = msg_send![ns_win, setLevel: 3i64];
@@ -438,7 +662,7 @@ pub fn show_dock_icon(app: AppHandle) {
                     let _: () = msg_send![ns_win, setLevel: 0i64];
                 }
 
-                // Restore to saved position, or center as fallback
+                // Restore to saved position or center as fallback
                 let saved = MAIN_WINDOW_POS.lock().ok().and_then(|g| *g);
                 if let Some((x, y)) = saved {
                     let _ = win.set_position(tauri::PhysicalPosition::new(x, y));
@@ -455,6 +679,31 @@ pub fn show_dock_icon(app: AppHandle) {
     }
 }
 
+/// Bring the main window in front of whatever app is active, leaving tray-hidden
+/// mode if needed. Unlike `show_dock_icon`, a window that is only in the background
+/// stays where the user put it.
+#[tauri::command]
+pub fn show_main_window(app: AppHandle) {
+    if TRAY_HIDDEN.load(Ordering::Relaxed) {
+        show_dock_icon(app.clone());
+    }
+    let Some(win) = app.get_webview_window("main") else {
+        return;
+    };
+    let _ = win.unminimize();
+    let _ = win.show();
+    let _ = win.set_focus();
+    // macOS may refuse to activate a background app: at least make the window visible
+    #[cfg(target_os = "macos")]
+    {
+        use objc::{msg_send, sel, sel_impl};
+        use objc::runtime::Object;
+        if let Ok(ns_win) = win.ns_window() {
+            let _: () = unsafe { msg_send![ns_win as *mut Object, orderFrontRegardless] };
+        }
+    }
+}
+
 /// Create an NSString from a &str.
 #[cfg(target_os = "macos")]
 unsafe fn objc_string(s: &str) -> *mut objc::runtime::Object {
@@ -465,4 +714,81 @@ unsafe fn objc_string(s: &str) -> *mut objc::runtime::Object {
     let ns_string: *mut Object =
         msg_send![ns_string, initWithBytes:s.as_ptr() length:s.len() encoding:4u64]; // NSUTF8StringEncoding = 4
     ns_string
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Origin of a 640x160 notice grown from a 480x92 pill on a 2000x1200 work area
+    /// whose top 50 px belong to the menu bar.
+    fn origin(x: i32, y: i32) -> (i32, i32) {
+        let pos = expanded_origin(
+            PhysicalPosition::new(x, y),
+            PhysicalSize::new(480, 92),
+            PhysicalSize::new(640, 160),
+            PhysicalPosition::new(0, 50),
+            PhysicalSize::new(2000, 1200),
+        );
+        (pos.x, pos.y)
+    }
+
+    const SWOR: i32 = 10;
+    const NOTES: i32 = 20;
+    const SLACK: i32 = 30;
+
+    #[test]
+    fn another_frontmost_app_is_always_the_target() {
+        for from_float in [false, true] {
+            for in_swor_field in [false, true] {
+                assert_eq!(
+                    choose_paste_target(Some(NOTES), SWOR, SLACK, from_float, in_swor_field),
+                    PasteTarget::App(NOTES)
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn shortcut_in_swor_targets_swor() {
+        for in_swor_field in [false, true] {
+            assert_eq!(
+                choose_paste_target(Some(SWOR), SWOR, NOTES, false, in_swor_field),
+                PasteTarget::Swor
+            );
+        }
+    }
+
+    #[test]
+    fn float_in_swor_targets_swor_only_while_writing_there() {
+        let choose = |last, in_field| choose_paste_target(Some(SWOR), SWOR, last, true, in_field);
+        assert_eq!(choose(NOTES, true), PasteTarget::Swor);
+        assert_eq!(choose(NOTES, false), PasteTarget::App(NOTES));
+        // No other app to go to: Swor reports that no field was selected
+        assert_eq!(choose(0, false), PasteTarget::Swor);
+    }
+
+    #[test]
+    fn unknown_frontmost_app_falls_back_to_the_last_one() {
+        for frontmost in [None, Some(-1), Some(0)] {
+            for from_float in [false, true] {
+                let choose = |last| choose_paste_target(frontmost, SWOR, last, from_float, true);
+                assert_eq!(choose(NOTES), PasteTarget::App(NOTES));
+                assert_eq!(choose(0), PasteTarget::Nowhere);
+            }
+        }
+    }
+
+    #[test]
+    fn notice_grows_away_from_the_nearer_edge() {
+        assert_eq!(origin(700, 100), (620, 100));
+        // Bottom edge stays where the pill's was: 1100 + 92 = 1032 + 160
+        assert_eq!(origin(700, 1100), (620, 1032));
+    }
+
+    #[test]
+    fn notice_stays_inside_the_work_area() {
+        assert_eq!(origin(0, 0), (0, 50));
+        assert_eq!(origin(1520, 1158), (1360, 1090));
+    }
 }

@@ -6,181 +6,535 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Swor</title>
   <style>
+    /* This window is transparent and has nothing behind the pill to blur, so there is
+       no backdrop-filter. Anything that animates uses transform/opacity only. */
+    :root {
+      --surface: rgba(20, 20, 26, 0.92);
+      --notice-surface: #14141a;
+      --fg: #f4f4f6;
+      --on-fg: #17171c;
+      --notice-fg: #f4f4f6;
+      --scrim: rgba(0, 0, 0, 0.66);
+      --edge: rgba(255, 255, 255, 0.14);
+      --red: #ff5f57;
+      --amber: #f7b32b;
+      --blue: #6cb2ff;
+    }
+
+    :root[data-tone="light"] {
+      --edge: rgba(0, 0, 0, 0.16);
+      --red: #cf2a22;
+      --amber: #9a6200;
+      --blue: #1463c2;
+    }
+
     * {
       margin: 0;
       padding: 0;
       box-sizing: border-box;
     }
 
+    [hidden] {
+      display: none !important;
+    }
+
     html,
     body {
+      width: 100%;
+      height: 100%;
       background: transparent;
       overflow: hidden;
-      height: 46px;
-      width: 240px;
+      -webkit-user-select: none;
       user-select: none;
+      cursor: default;
+      font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
     }
+
+    svg {
+      display: block;
+    }
+
+    /* ─── Pill ─── */
 
     .pill {
       width: 100%;
       height: 100%;
-      background: rgba(20, 20, 26, 0.92);
-      border-radius: 999px;
       display: flex;
       align-items: center;
-      gap: 6px;
-      padding: 0 11px;
-      -webkit-app-region: drag;
-      backdrop-filter: blur(40px) saturate(1.6);
-      -webkit-backdrop-filter: blur(40px) saturate(1.6);
-      transition: background 0.2s;
+      gap: 8px;
+      padding: 0 9px 0 11px;
+      border-radius: 999px;
+      background: var(--surface);
+      box-shadow: inset 0 0 0 1px var(--edge);
+      color: var(--fg);
+      font-size: 12px;
+      line-height: 1;
     }
 
-    button {
-      -webkit-app-region: no-drag;
+    .pill.is-covered {
+      visibility: hidden;
     }
 
-    .mic-wrap {
-      width: 26px;
-      height: 26px;
-      border-radius: 50%;
-      background: rgba(239, 68, 68, 0.12);
+    /* Only the pill itself is a drag region, so clicks on its content must reach it */
+    .pill> :not(button):not(.controls) {
+      pointer-events: none;
+    }
+
+    /* Each part appears only in the states listed for it */
+    .pill [data-in] {
+      display: none;
+    }
+
+    .pill[data-state="idle"] [data-in~="idle"],
+    .pill[data-state="recording"] [data-in~="recording"],
+    .pill[data-state="paused"] [data-in~="paused"],
+    .pill[data-state="processing"] [data-in~="processing"] {
       display: flex;
+    }
+
+    .pill[data-state="idle"] {
+      padding-left: 8px;
+    }
+
+    .mark {
+      width: 16px;
+      height: 16px;
+      flex-shrink: 0;
       align-items: center;
       justify-content: center;
-      flex-shrink: 0;
-      animation: mic-glow 2s ease-in-out infinite;
-      -webkit-app-region: no-drag;
     }
 
-    .mic-wrap--idle {
-      cursor: pointer;
-      background: rgba(255, 255, 255, 0.06);
-      animation: none;
-      transition: background 0.15s;
+    .mark--recording::before {
+      content: "";
+      width: 9px;
+      height: 9px;
+      border-radius: 50%;
+      background: var(--red);
     }
 
-    .mic-wrap--idle:hover {
-      background: rgba(239, 68, 68, 0.18);
+    .mark--paused {
+      color: var(--amber);
     }
 
-    .mic-wrap--idle .mic-icon {
-      fill: rgba(255, 255, 255, 0.35);
+    .mark--processing svg {
+      animation: spin 0.9s linear infinite;
     }
 
-    .mic-icon {
-      width: 12px;
-      height: 12px;
-      fill: #f87171;
-    }
-
-    @keyframes mic-glow {
-
-      0%,
-      100% {
-        box-shadow: 0 0 0 0 rgba(248, 113, 113, 0);
+    @keyframes spin {
+      to {
+        transform: rotate(360deg);
       }
+    }
 
+    @keyframes breathe {
       50% {
-        box-shadow: 0 0 0 5px rgba(248, 113, 113, 0.12);
+        opacity: 0.35;
       }
     }
 
-    .bars {
-      display: flex;
-      align-items: center;
-      gap: 2px;
-      height: 26px;
+    .hint {
       flex: 1;
-      -webkit-app-region: drag;
+      min-width: 0;
+      align-items: center;
+      gap: 6px;
+      white-space: nowrap;
+      overflow: hidden;
     }
 
-    .bar {
-      width: 2px;
-      border-radius: 99px;
-      background: linear-gradient(to top, #818cf8, #c4b5fd);
-      opacity: 0.18;
-      height: 20%;
-      transition: height 0.08s ease-out, opacity 0.08s ease-out;
-      flex-shrink: 0;
+    .keys {
+      display: flex;
+      gap: 3px;
+    }
+
+    .keys:empty {
+      display: none;
+    }
+
+    .key {
+      position: relative;
+      min-width: 20px;
+      padding: 4px 5px;
+      border-radius: 5px;
+      text-align: center;
+      font-weight: 600;
+    }
+
+    /* Tints derive from the text colour, so they follow the user's settings */
+    .key::before,
+    .btn::before {
+      content: "";
+      position: absolute;
+      top: 0;
+      right: 0;
+      bottom: 0;
+      left: 0;
+      border-radius: inherit;
+      background: currentColor;
+      opacity: 0.13;
+    }
+
+    .label {
+      flex: 1;
+      font-weight: 500;
     }
 
     .timer {
-      font-size: 10px;
+      flex-shrink: 0;
+      justify-content: flex-end;
+      min-width: 30px;
       font-weight: 500;
-      color: rgba(255, 255, 255, 0.7);
-      font-family: ui-monospace, "SF Mono", "Cascadia Mono", monospace;
-      letter-spacing: 0.06em;
-      -webkit-app-region: drag;
-      flex-shrink: 0;
+      font-variant-numeric: tabular-nums;
     }
 
-    .ctrl-btn {
-      width: 18px;
-      height: 18px;
-      border-radius: 50%;
-      background: rgba(255, 255, 255, 0.08);
-      border: none;
-      cursor: pointer;
-      display: none;
+    .pill[data-state="processing"] .timer {
+      padding-right: 5px;
+      opacity: 0.7;
+    }
+
+    /* ─── Level history ─── */
+
+    .wave {
+      position: relative;
+      flex: 1;
+      height: 24px;
+      overflow: hidden;
+    }
+
+    .pill[data-state="paused"] .strip {
+      opacity: 0.4;
+    }
+
+    .strip {
+      position: absolute;
+      top: 0;
+      right: 0;
+      width: 0;
+      height: 100%;
+      will-change: transform;
+    }
+
+    .bar {
+      position: absolute;
+      top: 0;
+      left: -2px;
+      width: 2px;
+      height: 100%;
+      border-radius: 1px;
+      background: currentColor;
+      will-change: transform;
+    }
+
+    /* ─── Buttons ─── */
+
+    .controls {
+      flex-shrink: 0;
+      gap: 3px;
+    }
+
+    .btn {
+      position: relative;
+      width: 24px;
+      height: 24px;
+      flex-shrink: 0;
+      display: flex;
       align-items: center;
       justify-content: center;
-      color: rgba(255, 255, 255, 0.8);
-      font-size: 7px;
-      flex-shrink: 0;
-      -webkit-app-region: no-drag;
-      transition: background 0.15s, color 0.15s;
-    }
-
-    .ctrl-btn:hover {
-      background: rgba(255, 255, 255, 0.16);
-    }
-
-    .ctrl-btn--visible {
-      display: flex;
-    }
-
-    .cancel {
-      width: 18px;
-      height: 18px;
-      border-radius: 50%;
-      background: rgba(255, 255, 255, 0.08);
       border: none;
+      border-radius: 50%;
+      background: transparent;
+      color: inherit;
+      font: inherit;
       cursor: pointer;
-      display: none;
+    }
+
+    .btn::before {
+      opacity: 0;
+    }
+
+    .btn:hover::before {
+      opacity: 0.16;
+    }
+
+    .btn:active::before {
+      opacity: 0.28;
+    }
+
+    .btn:focus {
+      outline: none;
+    }
+
+    .btn:focus-visible {
+      outline: 2px solid var(--blue);
+      outline-offset: 1px;
+    }
+
+    .btn svg {
+      position: relative;
+    }
+
+    .btn--start {
+      width: 30px;
+      height: 30px;
+    }
+
+    .btn--start::before {
+      opacity: 0.13;
+    }
+
+    .btn--start:hover {
+      color: var(--red);
+    }
+
+    .btn--primary {
+      color: var(--on-fg);
+      background: var(--fg);
+    }
+
+    .btn--resume {
+      color: var(--amber);
+    }
+
+    .btn--resume::before {
+      opacity: 0.2;
+    }
+
+    .btn--cancel svg {
+      opacity: 0.7;
+    }
+
+    .btn--cancel:hover {
+      color: var(--red);
+    }
+
+    .btn--cancel:hover svg {
+      opacity: 1;
+    }
+
+    /* ─── No or little background ───
+       Each part brings its own backing, so contrast holds over any desktop. */
+
+    :root[data-bare] .pill {
+      gap: 4px;
+    }
+
+    :root[data-bare] .pill> :not(.controls),
+    :root[data-bare] .pill .btn:not(.btn--primary) {
+      background: var(--scrim);
+    }
+
+    :root[data-bare] .pill .btn--primary {
+      box-shadow: 0 0 0 1px var(--scrim);
+    }
+
+    :root[data-bare] .mark,
+    :root[data-bare] .hint,
+    :root[data-bare] .label,
+    :root[data-bare] .timer {
+      height: 24px;
       align-items: center;
-      justify-content: center;
-      color: rgba(255, 255, 255, 0.8);
-      font-size: 8px;
-      flex-shrink: 0;
-      -webkit-app-region: no-drag;
-      transition: background 0.15s, color 0.15s;
+      border-radius: 12px;
     }
 
-    .cancel:hover {
-      background: rgba(255, 255, 255, 0.16);
+    :root[data-bare] .mark {
+      width: 24px;
     }
 
-    .cancel--visible {
+    :root[data-bare] .hint,
+    :root[data-bare] .label {
+      flex: 0 1 auto;
+      margin-right: auto;
+      padding: 0 8px;
+    }
+
+    :root[data-bare] .keys {
+      margin-left: -5px;
+    }
+
+    :root[data-bare] .key {
+      padding: 3px 5px;
+    }
+
+    :root[data-bare] .pill .timer {
+      padding: 0 7px;
+      opacity: 1;
+    }
+
+    :root[data-bare] .wave {
+      border-radius: 6px;
+    }
+
+    /* ─── Notice ─── */
+
+    .notice {
+      position: absolute;
+      top: 0;
+      left: 0;
+      width: 100%;
+      height: 100%;
       display: flex;
+      align-items: flex-start;
+      gap: 9px;
+      padding: 12px 10px 13px 13px;
+      border-radius: 16px;
+      /* Always opaque: a message has to be readable over anything */
+      background: var(--notice-surface);
+      box-shadow: inset 0 0 0 1px var(--edge);
+      color: var(--notice-fg);
+      cursor: pointer;
+      animation: notice-in 0.16s ease-out;
+    }
+
+    /* Laid out at its natural height, before the window has grown to fit it */
+    .notice.is-measuring {
+      width: 340px;
+      height: auto;
+      visibility: hidden;
+      animation: none;
+    }
+
+    @keyframes notice-in {
+      from {
+        opacity: 0;
+        transform: translateY(4px);
+      }
+    }
+
+    .notice__icon {
+      flex-shrink: 0;
+      margin-top: 1px;
+      color: var(--blue);
+    }
+
+    .notice[data-kind="error"] .notice__icon {
+      color: var(--red);
+    }
+
+    .notice__icon svg {
+      display: none;
+    }
+
+    .notice[data-kind="error"] .icon-error,
+    .notice[data-kind="info"] .icon-info {
+      display: block;
+    }
+
+    .notice__text {
+      flex: 1;
+      min-width: 0;
+      max-height: 180px;
+      overflow-y: auto;
+      font-size: 13px;
+      line-height: 18px;
+      white-space: pre-line;
+      overflow-wrap: break-word;
+      word-break: break-word;
+    }
+
+    .notice .btn {
+      margin: -3px 0;
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      .mark--processing svg {
+        animation: breathe 2.4s ease-in-out infinite;
+      }
+
+      .notice {
+        animation: none;
+      }
     }
   </style>
 </head>
 
 <body>
-  <div class="pill" data-tauri-drag-region>
-    <div class="mic-wrap mic-wrap--idle" id="mic-wrap">
-      <svg class="mic-icon" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg">
-        <path
-          d="M12 1a4 4 0 0 0-4 4v7a4 4 0 0 0 8 0V5a4 4 0 0 0-4-4zm-2 4a2 2 0 0 1 4 0v7a2 2 0 0 1-4 0V5zM7 11a1 1 0 0 0-2 0 7 7 0 0 0 6 6.92V20H9a1 1 0 0 0 0 2h6a1 1 0 0 0 0-2h-2v-2.08A7 7 0 0 0 19 11a1 1 0 0 0-2 0 5 5 0 0 1-10 0z" />
+  <main class="pill" id="pill" data-state="idle" data-tauri-drag-region>
+    <button type="button" class="btn btn--start" data-in="idle" id="start-btn" aria-label="Start recording"
+      title="Start recording">
+      <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"
+        stroke-linecap="round" aria-hidden="true">
+        <rect x="5.75" y="1.75" width="4.5" height="7.5" rx="2.25" />
+        <path d="M3.25 7.5a4.75 4.75 0 0 0 9.5 0M8 12.25v2" />
+      </svg>
+    </button>
+    <div class="hint" data-in="idle">
+      <span class="keys" id="keys"></span>
+      <span id="hint-text"></span>
+    </div>
+
+    <div class="mark mark--recording" data-in="recording"></div>
+    <div class="mark mark--paused" data-in="paused">
+      <svg width="12" height="12" viewBox="0 0 12 12" fill="currentColor" aria-hidden="true">
+        <rect x="2" y="1.5" width="3" height="9" rx="1" />
+        <rect x="7" y="1.5" width="3" height="9" rx="1" />
       </svg>
     </div>
-    <div class="bars" id="bars"></div>
-    <div class="timer" id="timer">00:00</div>
-    <button class="ctrl-btn" id="pause-btn" title="Pause recording">⏸</button>
-    <button class="ctrl-btn" id="stop-btn" title="Stop and process">⏹</button>
-    <button class="cancel" id="cancel-btn" title="Cancel recording">✕</button>
-  </div>
+    <div class="mark mark--processing" data-in="processing">
+      <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2"
+        stroke-linecap="round" aria-hidden="true">
+        <circle cx="8" cy="8" r="6" opacity="0.25" />
+        <path d="M8 2a6 6 0 0 1 6 6" />
+      </svg>
+    </div>
+
+    <div class="wave" id="wave" data-in="recording paused" aria-hidden="true">
+      <div class="strip" id="strip"></div>
+    </div>
+    <span class="label" data-in="processing" role="status">Transcribing</span>
+    <span class="timer" id="timer" data-in="recording paused processing">0:00</span>
+
+    <div class="controls" data-in="recording paused">
+      <button type="button" class="btn" data-in="recording" id="pause-btn" aria-label="Pause recording"
+        title="Pause recording">
+        <svg width="12" height="12" viewBox="0 0 12 12" fill="currentColor" aria-hidden="true">
+          <rect x="2.25" y="1.5" width="2.5" height="9" rx="0.8" />
+          <rect x="7.25" y="1.5" width="2.5" height="9" rx="0.8" />
+        </svg>
+      </button>
+      <button type="button" class="btn btn--resume" data-in="paused" id="resume-btn" aria-label="Resume recording"
+        title="Resume recording">
+        <svg width="12" height="12" viewBox="0 0 12 12" fill="currentColor" aria-hidden="true">
+          <path d="M3.25 2.1v7.8a.6.6 0 0 0 .92.5l6-3.9a.6.6 0 0 0 0-1l-6-3.9a.6.6 0 0 0-.92.5z" />
+        </svg>
+      </button>
+      <button type="button" class="btn btn--primary" data-in="recording paused" id="stop-btn"
+        aria-label="Stop and paste" title="Stop and paste">
+        <svg width="10" height="10" viewBox="0 0 10 10" fill="currentColor" aria-hidden="true">
+          <rect x="1" y="1" width="8" height="8" rx="1.8" />
+        </svg>
+      </button>
+      <button type="button" class="btn btn--cancel" data-in="recording paused" id="cancel-btn"
+        aria-label="Discard recording" title="Discard recording">
+        <svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.6"
+          stroke-linecap="round" aria-hidden="true">
+          <path d="M1.5 1.5l7 7M8.5 1.5l-7 7" />
+        </svg>
+      </button>
+    </div>
+  </main>
+
+  <section class="notice" id="notice" hidden>
+    <div class="notice__icon">
+      <svg class="icon-error" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor"
+        stroke-width="1.6" stroke-linecap="round" aria-hidden="true">
+        <circle cx="8" cy="8" r="6.6" />
+        <path d="M8 4.8v3.8M8 11.1v.1" />
+      </svg>
+      <svg class="icon-info" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor"
+        stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M5.5 2.75H4a1 1 0 0 0-1 1v9.5a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1v-9.5a1 1 0 0 0-1-1h-1.5" />
+        <rect x="5.5" y="1.5" width="5" height="2.5" rx="0.8" />
+        <path d="M5.75 9.25l1.6 1.6 3-3.3" />
+      </svg>
+    </div>
+    <p class="notice__text" id="notice-text" role="alert"></p>
+    <button type="button" class="btn btn--dismiss" aria-label="Dismiss" title="Dismiss">
+      <svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.6"
+        stroke-linecap="round" aria-hidden="true">
+        <path d="M1.5 1.5l7 7M8.5 1.5l-7 7" />
+      </svg>
+    </button>
+  </section>
+
   <script type="module" src="./volume-float.ts"></script>
 </body>
 

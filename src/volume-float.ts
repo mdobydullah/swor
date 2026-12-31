@@ -1,231 +1,250 @@
 /**
  * volume-float.ts
  *
- * Entry script for the floating volume visualizer window.
+ * Entry script for the floating quick-record window.
  * Listens to Tauri events from the main window and drives the UI.
  * Emits events back to the main window for user interactions.
+ * The event contract lives in services/floatWindowService.ts.
  */
 
+import { invoke } from "@tauri-apps/api/core";
 import { emit, listen } from "@tauri-apps/api/event";
+import { BAR_PITCH_PX, createLevelHistory } from "./lib/levelHistory";
+import type {
+  FloatConfig,
+  FloatEvents,
+  FloatNotice,
+  FloatRequest,
+  FloatStatus,
+} from "./services/floatWindowService";
 
-const BAR_COUNT = 10;
+function byId(id: string): HTMLElement {
+  const el = document.getElementById(id);
+  if (!el) throw new Error(`Missing #${id}`);
+  return el;
+}
 
-// Create volume bars programmatically
-const barsContainer = document.getElementById("bars");
-const bars: HTMLElement[] = [];
+const root = document.documentElement;
+const pill = byId("pill");
+const waveEl = byId("wave");
+const strip = byId("strip");
+const timerEl = byId("timer");
+const keysEl = byId("keys");
+const hintText = byId("hint-text");
+const noticeEl = byId("notice");
+const noticeText = byId("notice-text");
 
-if (barsContainer) {
-  for (let i = 0; i < BAR_COUNT; i++) {
-    const bar = document.createElement("div");
-    bar.className = "bar";
-    barsContainer.appendChild(bar);
-    bars.push(bar);
+let status: FloatStatus = "idle";
+let alwaysShow = false;
+
+// ─── Level history ───────────────────────────────────────────────────────────
+
+const bars = Array.from({ length: 28 }, () => {
+  const bar = document.createElement("div");
+  bar.className = "bar";
+  strip.appendChild(bar);
+  return bar;
+});
+
+const wave = createLevelHistory({
+  strip,
+  bars,
+  countVisible: () => Math.floor(waveEl.clientWidth / BAR_PITCH_PX),
+});
+
+// ─── States ──────────────────────────────────────────────────────────────────
+
+let shownElapsed = 0;
+
+function showElapsed(elapsed: number) {
+  if (elapsed === shownElapsed) return;
+  shownElapsed = elapsed;
+  timerEl.textContent = `${Math.floor(elapsed / 60)}:${(elapsed % 60).toString().padStart(2, "0")}`;
+}
+
+function setStatus(next: FloatStatus) {
+  if (next === "recording" && status !== "paused") {
+    wave.reset();
+    showElapsed(0);
+  } else if (next !== "recording") {
+    wave.stop();
   }
+  status = next;
+  pill.dataset.state = next;
 }
 
-const timerEl = document.getElementById("timer");
-const micWrap = document.getElementById("mic-wrap");
-const pauseBtn = document.getElementById("pause-btn");
-const stopBtn = document.getElementById("stop-btn");
-const cancelBtn = document.getElementById("cancel-btn");
+// ─── Notice ──────────────────────────────────────────────────────────────────
 
-// ─── State helpers ───────────────────────────────────────────────────────────
+/** Matches .notice.is-measuring. */
+const NOTICE_WIDTH = 340;
 
-type FloatState = "idle" | "recording" | "paused" | "processing";
+let noticeOpen = false;
+let noticeTimer = 0;
+/** Outdates a notice still waiting for the window to grow. */
+let noticeId = 0;
 
-const MIC_STYLES: Record<FloatState, { bg: string; anim: string; fill: string }> = {
-  idle: { bg: "", anim: "", fill: "" },
-  recording: {
-    bg: "rgba(239, 68, 68, 0.12)",
-    anim: "mic-glow 2s ease-in-out infinite",
-    fill: "#f87171",
-  },
-  paused: { bg: "rgba(250, 204, 21, 0.12)", anim: "none", fill: "#facc15" },
-  processing: {
-    bg: "rgba(129, 140, 248, 0.12)",
-    anim: "mic-glow-processing 1s ease-in-out infinite",
-    fill: "#818cf8",
-  },
-};
+/** Long enough to notice it and read it slowly. */
+function readingTimeMs(text: string): number {
+  return Math.min(20_000, Math.max(6_000, 2_500 + text.length * 70));
+}
 
-function applyMicStyle(state: FloatState) {
-  if (!micWrap) return;
-  const { bg, anim, fill } = MIC_STYLES[state];
-  if (state === "idle") {
-    micWrap.classList.add("mic-wrap--idle");
-    micWrap.style.removeProperty("background");
-    micWrap.style.removeProperty("animation");
-    const svg = micWrap.querySelector(".mic-icon");
-    if (svg instanceof SVGElement) svg.style.removeProperty("fill");
-  } else {
-    micWrap.classList.remove("mic-wrap--idle");
-    micWrap.style.background = bg;
-    micWrap.style.animation = anim;
-    const svg = micWrap.querySelector(".mic-icon");
-    if (svg instanceof SVGElement) svg.style.fill = fill;
+async function showNotice({ kind, message }: FloatNotice) {
+  const id = ++noticeId;
+  clearTimeout(noticeTimer);
+  noticeOpen = true;
+  setStatus("idle");
+
+  pill.classList.add("is-covered");
+  noticeEl.dataset.kind = kind;
+  noticeEl.classList.add("is-measuring");
+  noticeEl.hidden = false;
+  noticeText.textContent = message;
+
+  try {
+    await invoke("expand_float_window", { width: NOTICE_WIDTH, height: noticeEl.offsetHeight });
+  } catch {
+    // Still shown at the normal size, where the text scrolls
   }
+  if (id !== noticeId) return;
+
+  noticeEl.classList.remove("is-measuring");
+  noticeTimer = window.setTimeout(dismissNotice, readingTimeMs(message));
 }
 
-function applyBars(state: FloatState) {
-  if (state === "idle" || state === "paused") {
-    bars.forEach((b) => {
-      b.style.height = "20%";
-      b.style.opacity = "0.25";
-    });
-  } else if (state === "processing") {
-    bars.forEach((b) => {
-      b.style.height = "20%";
-      b.style.opacity = "0.15";
-    });
-  }
+/** Remove the notice from the page. The window keeps its size. */
+function closeNotice() {
+  noticeId++;
+  clearTimeout(noticeTimer);
+  noticeOpen = false;
+  noticeEl.hidden = true;
 }
 
-let baseTimerColor = "rgba(255, 255, 255, 0.7)";
-
-function applyTimer(state: FloatState) {
-  if (!timerEl) return;
-  if (state === "idle") {
-    timerEl.textContent = "00:00";
-    timerEl.style.color = baseTimerColor;
-  } else if (state === "processing") {
-    timerEl.textContent = "Processing";
-    timerEl.style.color = "rgba(129, 140, 248, 0.8)";
-  } else {
-    timerEl.style.color = baseTimerColor;
-  }
+async function returnToPill() {
+  closeNotice();
+  const id = noticeId;
+  await invoke("collapse_float_window").catch(() => {});
+  if (id === noticeId) pill.classList.remove("is-covered");
 }
 
-function applyButtons(state: FloatState) {
-  const isActive = state === "recording" || state === "paused";
-  const isPaused = state === "paused";
-
-  if (pauseBtn) {
-    pauseBtn.classList.toggle("ctrl-btn--visible", isActive);
-    pauseBtn.textContent = isPaused ? "▶" : "⏸";
-    pauseBtn.title = isPaused ? "Resume recording" : "Pause recording";
-  }
-  stopBtn?.classList.toggle("ctrl-btn--visible", isActive);
-  cancelBtn?.classList.toggle("cancel--visible", isActive);
+async function dismissNotice() {
+  if (alwaysShow) return returnToPill();
+  closeNotice();
+  // Also restores the normal size and answers with "float-hidden"
+  await invoke("hide_float_window").catch(returnToPill);
 }
 
-function setFloatState(state: FloatState) {
-  applyMicStyle(state);
-  applyBars(state);
-  applyTimer(state);
-  applyButtons(state);
+// ─── Appearance settings ─────────────────────────────────────────────────────
+
+type Rgb = [number, number, number];
+
+const DEFAULT_SURFACE: Rgb = [20, 20, 26];
+const LIGHT_TEXT: Rgb = [244, 244, 246];
+const DARK_TEXT: Rgb = [23, 23, 28];
+/** Below this opacity the desktop shows through too much to rely on the surface. */
+const BARE_BELOW_OPACITY = 60;
+
+function parseHex(hex: string): Rgb | null {
+  const match = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(hex);
+  if (!match) return null;
+  return [
+    Number.parseInt(match[1], 16),
+    Number.parseInt(match[2], 16),
+    Number.parseInt(match[3], 16),
+  ];
 }
 
-// ─── Background config ────────────────────────────────────────────────────────
-
-const pillEl = document.querySelector<HTMLElement>(".pill");
-
-function setWebkitBackdropFilter(el: HTMLElement, value: string) {
-  (el.style as unknown as Record<string, string>)["webkitBackdropFilter"] = value;
-}
-
-function applyPillBg(bg: string, opacity: number) {
-  if (!pillEl) return;
-  const alpha = (Math.max(0, Math.min(100, opacity)) / 100).toFixed(2);
-  if (bg === "transparent") {
-    pillEl.style.background = "transparent";
-    pillEl.style.backdropFilter = "none";
-    setWebkitBackdropFilter(pillEl, "none");
-  } else {
-    let r = 20,
-      g = 20,
-      b = 26; // dark default #14141a
-    if (bg !== "") {
-      r = Number.parseInt(bg.slice(1, 3), 16);
-      g = Number.parseInt(bg.slice(3, 5), 16);
-      b = Number.parseInt(bg.slice(5, 7), 16);
-    }
-    pillEl.style.background = `rgba(${r}, ${g}, ${b}, ${alpha})`;
-    pillEl.style.backdropFilter = "blur(40px) saturate(1.6)";
-    setWebkitBackdropFilter(pillEl, "blur(40px) saturate(1.6)");
-  }
-}
-
-function applyTextColor(color: string) {
-  baseTimerColor = color || "rgba(255, 255, 255, 0.7)";
-  if (timerEl && timerEl.textContent !== "Processing") {
-    timerEl.style.color = baseTimerColor;
-  }
-  const barBg = color || "linear-gradient(to top, #818cf8, #c4b5fd)";
-  bars.forEach((b) => {
-    b.style.background = barBg;
+/** WCAG relative luminance, 0 to 1. */
+function luminance(color: Rgb): number {
+  const [r, g, b] = color.map((v) => {
+    const c = v / 255;
+    return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
   });
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
 }
 
-// ─── Event listeners (Tauri → float) ─────────────────────────────────────────
+function contrast(a: Rgb, b: Rgb): number {
+  const [la, lb] = [luminance(a), luminance(b)];
+  return (Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05);
+}
 
-// Volume level — only update bars when recording (not paused/idle/processing)
-await listen<{ level: number; elapsed: number }>("volume-level", ({ payload }) => {
-  const { level, elapsed } = payload;
+/** Light or dark text, whichever is easier to read on `surface`. */
+function textOn(surface: Rgb): Rgb {
+  return contrast(LIGHT_TEXT, surface) >= contrast(DARK_TEXT, surface) ? LIGHT_TEXT : DARK_TEXT;
+}
 
-  bars.forEach((bar, i) => {
-    const threshold = (i / BAR_COUNT) * 0.9;
-    const active = level > threshold;
-    const heightPct = active
-      ? Math.round(20 + Math.min(80, level * 100 * (1 - threshold * 0.4)))
-      : 20;
-    bar.style.height = `${heightPct}%`;
-    bar.style.opacity = active ? "1" : "0.25";
-  });
+function applyConfig(config: FloatConfig) {
+  alwaysShow = config.alwaysShow;
 
-  if (timerEl) {
-    const mins = Math.floor(elapsed / 60)
-      .toString()
-      .padStart(2, "0");
-    const secs = (elapsed % 60).toString().padStart(2, "0");
-    timerEl.textContent = `${mins}:${secs}`;
-  }
-});
+  const transparent = config.bg === "transparent";
+  const opacity = transparent ? 0 : Math.max(0, Math.min(100, config.opacity));
+  const surface = parseHex(config.bg) ?? DEFAULT_SURFACE;
+  const text = parseHex(config.textColor) ?? textOn(surface);
+  const scrim = textOn(text) === DARK_TEXT ? "0, 0, 0" : "255, 255, 255";
 
-// Recording status changes
-await listen<{ status: string }>("recording-status", ({ payload }) => {
-  const s = payload.status as FloatState;
-  if (s === "idle" || s === "recording" || s === "paused" || s === "processing") {
-    setFloatState(s);
-  }
-});
+  const css = (color: Rgb) => `rgb(${color.join(", ")})`;
+  const vars = {
+    "--surface": `rgba(${surface.join(", ")}, ${opacity / 100})`,
+    "--notice-surface": css(surface),
+    "--fg": css(text),
+    "--on-fg": css(textOn(text)),
+    "--notice-fg": css(contrast(text, surface) >= 4.5 ? text : textOn(surface)),
+    "--scrim": `rgba(${scrim}, 0.66)`,
+  };
+  for (const [name, value] of Object.entries(vars)) root.style.setProperty(name, value);
+  root.dataset.tone = textOn(surface) === DARK_TEXT ? "light" : "dark";
+  root.toggleAttribute("data-bare", opacity < BARE_BELOW_OPACITY);
 
-// Background + text config from main window
-await listen<{ bg: string; opacity: number; textColor: string }>("float-config", ({ payload }) => {
-  applyPillBg(payload.bg, payload.opacity);
-  applyTextColor(payload.textColor);
-});
+  keysEl.replaceChildren(
+    ...config.shortcut.map((key) => {
+      const el = document.createElement("span");
+      el.className = "key";
+      el.textContent = key;
+      return el;
+    })
+  );
+  // Four keys fill the pill by themselves
+  const keyCount = config.shortcut.length;
+  hintText.textContent = keyCount === 0 ? "Click to dictate" : keyCount < 4 ? "to dictate" : "";
+}
 
-// ─── Button interactions (float → Tauri) ─────────────────────────────────────
+// ─── Main window → float ─────────────────────────────────────────────────────
 
-micWrap?.addEventListener("click", async () => {
-  if (micWrap.classList.contains("mic-wrap--idle")) {
-    await emit("start-recording", {});
-  }
-});
+function on<K extends keyof FloatEvents>(event: K, handler: (payload: FloatEvents[K]) => void) {
+  return listen<FloatEvents[K]>(event, ({ payload }) => handler(payload));
+}
 
-pauseBtn?.addEventListener("click", async () => {
-  const isPaused = pauseBtn.textContent === "▶";
-  await emit(isPaused ? "resume-recording" : "pause-recording", {});
-});
+wave.reset();
 
-stopBtn?.addEventListener("click", async () => {
-  await emit("stop-recording", {});
-});
+await Promise.all([
+  on("volume-level", ({ level, elapsed }) => {
+    if (status !== "recording") return;
+    wave.push(level);
+    showElapsed(elapsed);
+  }),
+  on("recording-status", (payload) => {
+    setStatus(payload.status);
+    if (noticeOpen) void returnToPill();
+  }),
+  on("float-config", applyConfig),
+  on("float-notice", (notice) => void showNotice(notice)),
+  // From Rust, once the window is hidden and back at its normal size
+  listen("float-hidden", () => {
+    closeNotice();
+    pill.classList.remove("is-covered");
+    setStatus("idle");
+  }),
+]);
 
-cancelBtn?.addEventListener("click", async () => {
-  await emit("cancel-recording", {});
-});
+// ─── Float → main window ─────────────────────────────────────────────────────
 
-// ─── Inject animation keyframes ───────────────────────────────────────────────
+const request = (name: FloatRequest) => void emit(name, {});
 
-const style = document.createElement("style");
-style.textContent = `
-  @keyframes mic-glow-processing {
-    0%, 100% { box-shadow: 0 0 0 0 rgba(129, 140, 248, 0); }
-    50% { box-shadow: 0 0 0 6px rgba(129, 140, 248, 0.15); }
-  }
-`;
-document.head.appendChild(style);
+byId("start-btn").addEventListener("click", () => request("start-recording"));
+byId("pause-btn").addEventListener("click", () => request("pause-recording"));
+byId("resume-btn").addEventListener("click", () => request("resume-recording"));
+byId("stop-btn").addEventListener("click", () => request("stop-recording"));
+byId("cancel-btn").addEventListener("click", () => request("cancel-recording"));
+// Covers the dismiss button too, which is there for keyboards and screen readers
+noticeEl.addEventListener("click", () => void dismissNotice());
 
-// Initialize in idle state
-setFloatState("idle");
+request("float-ready");
