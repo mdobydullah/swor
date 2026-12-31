@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <defs>
+    <linearGradient id="rim" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#FFFFFF" stop-opacity=".22"/>
+      <stop offset="1" stop-color="#FFFFFF" stop-opacity=".06"/>
+    </linearGradient>
+  </defs>
+  <rect x="100" y="100" width="824" height="824" rx="186" fill="#15151C"/>
+  <rect x="103" y="103" width="818" height="818" rx="183" fill="none" stroke="url(#rim)" stroke-width="6"/>
+  <g fill="#FFFFFF">
+    <rect x="264" y="437" width="64" height="150" rx="32"/>
+    <rect x="372" y="332" width="64" height="360" rx="32"/>
+    <rect x="480" y="387" width="64" height="250" rx="32"/>
+    <rect x="588" y="452" width="64" height="120" rx="32"/>
+  </g>
+  <g fill="#FFB627">
+    <rect x="710" y="312" width="36" height="400" rx="18"/>
+    <rect x="668" y="296" width="120" height="36" rx="18"/>
+    <rect x="668" y="692" width="120" height="36" rx="18"/>
+  </g>
+</svg>
