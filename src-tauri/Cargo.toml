@@ -1,6 +1,6 @@
 [package]
 name = "swor"
-version = "1.0.0"
+version = "1.1.0"
 description = "Free, open-source voice dictation for Desktop that types into any app. Runs on-device with TinyASR or with your own API keys."
 authors = ["Md Obydullah"]
 license = "MIT"
@@ -35,6 +35,16 @@ flate2 = "1"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc = "0.2"
+
+[target.'cfg(not(target_os = "macos"))'.dependencies]
+tauri-plugin-single-instance = "2"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_UI_WindowsAndMessaging"] }
+# The version tauri uses: both have to mean the same types
+webview2-com = "0.38"
+# The version the autostart plugin uses
+winreg = "0.10"
 
 [profile.release]
 codegen-units = 1

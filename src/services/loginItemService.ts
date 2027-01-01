@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { disable, enable, isEnabled } from "@tauri-apps/plugin-autostart";
+import { isMac } from "../lib/platform";
 import { useSettingsStore } from "../stores/settingsStore";
 import { isInTauri } from "./sttService";
 
@@ -18,6 +19,14 @@ export interface LoginItem {
   /** A development build, which must never be added to the login items. */
   debugBuild: boolean;
 }
+
+const ADD_FAILED = isMac()
+  ? "Swor couldn't be added to your login items. Check that you can write to the folder ~/Library/LaunchAgents."
+  : "Swor couldn't be added to the apps that start with your computer.";
+
+const REMOVE_FAILED = isMac()
+  ? "Swor couldn't be removed from your login items. You can switch it off in System Settings → General → Login Items."
+  : "Swor couldn't be removed from the apps that start with your computer. On Windows you can switch it off in Settings → Apps → Startup.";
 
 /** A message written for the user. */
 class LoginItemError extends Error {}
@@ -49,11 +58,7 @@ export async function setLoginItem(on: boolean): Promise<void> {
     try {
       await (on ? enable() : disable());
     } catch {
-      throw new LoginItemError(
-        on
-          ? "Swor couldn't be added to your login items. Check that you can write to the folder ~/Library/LaunchAgents."
-          : "Swor couldn't be removed from your login items. You can switch it off in System Settings → General → Login Items."
-      );
+      throw new LoginItemError(on ? ADD_FAILED : REMOVE_FAILED);
     }
   }
   useSettingsStore.setState({ launchAtLogin: on, loginItemSynced: true });

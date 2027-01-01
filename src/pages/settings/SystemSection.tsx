@@ -2,6 +2,7 @@ import { Callout } from "../../components/ui/Callout";
 import { SettingsGroup, SettingsRow } from "../../components/ui/SettingsGroup";
 import { Switch } from "../../components/ui/Switch";
 import { useLoginItem } from "../../hooks/useLoginItem";
+import { isMac, trayName } from "../../lib/platform";
 import { MicrophoneGroup } from "./MicrophoneGroup";
 
 export function SystemSection() {
@@ -13,7 +14,7 @@ export function SystemSection() {
       <SettingsGroup>
         <SettingsRow
           label="Open at login"
-          help="Swor starts with your Mac and waits in the menu bar."
+          help={`Swor starts with your ${isMac() ? "Mac" : "computer"} and waits in the ${trayName()}.`}
           below={loginItem.problem && <Callout tone="warning">{loginItem.problem}</Callout>}
         >
           <Switch label="Open at login" checked={loginItem.isOn} onChange={loginItem.setOn} />

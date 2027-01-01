@@ -11,6 +11,7 @@
  *   WebM/MP4 file that any STT endpoint can decode independently.
  */
 
+import { isWindows } from "../lib/platform";
 import { createSilenceThreshold } from "../lib/silence";
 import { useSettingsStore } from "../stores/settingsStore";
 import type { Microphone } from "../types/microphone";
@@ -157,7 +158,9 @@ export function describeMicError(err: unknown): string {
   const name = err instanceof Error ? err.name : "";
   const message = err instanceof Error ? err.message : String(err);
   if (name === "NotAllowedError" || /permission|denied|notallowed/i.test(message)) {
-    return "Microphone access denied. On macOS open System Settings → Privacy & Security → Microphone and allow this app.";
+    return isWindows()
+      ? "Microphone access denied. On Windows open Settings → Privacy & security → Microphone and let desktop apps use your microphone."
+      : "Microphone access denied. On macOS open System Settings → Privacy & Security → Microphone and allow this app.";
   }
   if (name === "NotFoundError") return "No microphone found. Connect one and try again.";
   if (name === "NotReadableError") {

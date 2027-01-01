@@ -1,4 +1,8 @@
-use std::sync::atomic::{AtomicBool, AtomicI32, AtomicUsize, Ordering};
+#[cfg(windows)]
+use std::sync::atomic::AtomicIsize;
+use std::sync::atomic::{AtomicBool, Ordering};
+#[cfg(target_os = "macos")]
+use std::sync::atomic::{AtomicI32, AtomicUsize};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, WebviewWindow};
 
@@ -32,6 +36,7 @@ static POSITIONED: AtomicBool = AtomicBool::new(false);
 
 // Stores the NSObjectProtocol activity token (as raw pointer) to end it later.
 // 0 = no active token.
+#[cfg(target_os = "macos")]
 static BG_ACTIVITY_TOKEN: AtomicUsize = AtomicUsize::new(0);
 
 // True while the app is hidden to the tray (hide_dock_icon). Lets the recording
@@ -42,6 +47,7 @@ static TRAY_HIDDEN: AtomicBool = AtomicBool::new(false);
 // NSActivityLatencyCritical so macOS won't throttle/coalesce the timers that
 // drive volume metering, silence detection and chunk rotation, even when Swor
 // is in the background behind another app. 0 = no active token.
+#[cfg(target_os = "macos")]
 static REC_ACTIVITY_TOKEN: AtomicUsize = AtomicUsize::new(0);
 
 /// Begin a latency-critical activity so background timers keep firing while
@@ -78,6 +84,8 @@ pub fn begin_recording_activity() {
 /// keeps key focus for paste.
 #[tauri::command]
 pub fn enter_recording_keepalive(app: AppHandle) {
+    #[cfg(not(target_os = "macos"))]
+    let _ = app;
     #[cfg(target_os = "macos")]
     {
         use objc::{msg_send, sel, sel_impl};
@@ -101,6 +109,8 @@ pub fn enter_recording_keepalive(app: AppHandle) {
 /// visible, interactive state.
 #[tauri::command]
 pub fn exit_recording_keepalive(app: AppHandle) {
+    #[cfg(not(target_os = "macos"))]
+    let _ = app;
     #[cfg(target_os = "macos")]
     {
         use objc::{msg_send, sel, sel_impl};
@@ -151,11 +161,13 @@ pub fn end_recording_activity() {
 
 // Saved main window position (physical x, y) so we can restore after hiding.
 use std::sync::Mutex;
+#[cfg(target_os = "macos")]
 static MAIN_WINDOW_POS: Mutex<Option<(i32, i32)>> = Mutex::new(None);
 
 // PID of the app that receives the paste, chosen when recording started.
 // 0 = none. i32 because macOS PIDs are signed.
 // pub(crate) so paste.rs can access it for atomic restore+paste.
+#[cfg(target_os = "macos")]
 pub(crate) static PREV_APP_PID: AtomicI32 = AtomicI32::new(0);
 
 // Continuously-tracked PID of the most recent frontmost app that is NOT Swor.
@@ -226,8 +238,87 @@ pub(crate) fn activate_app_pid(pid: i32) -> bool {
     .is_some()
 }
 
+/// The window that receives the paste, chosen when recording started. 0 = none.
+/// Windows brings single windows to the front, not apps, so this takes the place of PREV_APP_PID.
+#[cfg(windows)]
+pub(crate) static PREV_WINDOW: AtomicIsize = AtomicIsize::new(0);
+
+/// The most recent foreground window that is NOT Swor's, kept current like LAST_EXTERNAL_PID.
+#[cfg(windows)]
+static LAST_EXTERNAL_WINDOW: AtomicIsize = AtomicIsize::new(0);
+
+/// Spawn a background thread that records the last foreground window of another app.
+/// Call once at app setup.
+#[cfg(windows)]
+pub fn start_frontmost_tracker() {
+    let our_pid = std::process::id() as i32;
+    std::thread::spawn(move || loop {
+        let window = foreground_window();
+        if window_pid(window).is_some_and(|pid| pid != our_pid) && !is_taskbar(window) {
+            LAST_EXTERNAL_WINDOW.store(window, Ordering::Relaxed);
+        }
+        std::thread::sleep(std::time::Duration::from_millis(250));
+    });
+}
+
+/// The window the user is working in. 0 while Windows is switching between two.
+#[cfg(windows)]
+pub(crate) fn foreground_window() -> isize {
+    use windows_sys::Win32::UI::WindowsAndMessaging::GetForegroundWindow;
+    unsafe { GetForegroundWindow() as isize }
+}
+
+/// The PID of the app that owns `window` or None if the window no longer exists.
+#[cfg(windows)]
+fn window_pid(window: isize) -> Option<i32> {
+    use windows_sys::Win32::UI::WindowsAndMessaging::GetWindowThreadProcessId;
+    let mut pid = 0u32;
+    unsafe { GetWindowThreadProcessId(window as _, &mut pid) };
+    (pid != 0).then_some(pid as i32)
+}
+
+/// Whether `window` is the taskbar or its list of hidden icons. They come to the foreground when
+/// the user clicks an icon there, Swor's own included, but nobody dictates into them.
+#[cfg(windows)]
+fn is_taskbar(window: isize) -> bool {
+    use windows_sys::Win32::UI::WindowsAndMessaging::GetClassNameW;
+    let mut name = [0u16; 64];
+    let length = unsafe { GetClassNameW(window as _, name.as_mut_ptr(), name.len() as i32) };
+    let name = String::from_utf16_lossy(&name[..length.max(0) as usize]);
+    matches!(
+        name.as_str(),
+        "Shell_TrayWnd"
+            | "Shell_SecondaryTrayWnd"
+            | "NotifyIconOverflowWindow"
+            | "TopLevelWindowForOverflowXamlIsland"
+    )
+}
+
+/// Bring `window` to the foreground. Leaves it alone if it already is there. Returns false if it
+/// no longer exists. Windows may refuse the switch, so check `foreground_window` afterwards.
+#[cfg(windows)]
+pub(crate) fn activate_window(window: isize) -> bool {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        IsIconic, IsWindow, SetForegroundWindow, ShowWindowAsync, SW_RESTORE,
+    };
+    let hwnd = window as windows_sys::Win32::Foundation::HWND;
+    unsafe {
+        if IsWindow(hwnd) == 0 {
+            return false;
+        }
+        if foreground_window() != window {
+            // A minimized window would become active without opening and lose the keystroke
+            if IsIconic(hwnd) != 0 {
+                ShowWindowAsync(hwnd, SW_RESTORE);
+            }
+            SetForegroundWindow(hwnd);
+        }
+    }
+    true
+}
+
 /// Where dictated text goes.
-#[cfg(any(target_os = "macos", test))]
+#[cfg(any(target_os = "macos", windows, test))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum PasteTarget {
     /// The field focused in Swor's main window.
@@ -241,7 +332,7 @@ enum PasteTarget {
 /// Choose the paste target when a recording starts. `last_external` is the last app
 /// other than Swor that was frontmost (0 if none). `in_swor_field` tells whether Swor's main
 /// window has the keyboard, with the cursor in a text field.
-#[cfg(any(target_os = "macos", test))]
+#[cfg(any(target_os = "macos", windows, test))]
 fn choose_paste_target(
     frontmost: Option<i32>,
     our_pid: i32,
@@ -307,7 +398,48 @@ pub fn save_focus(app: AppHandle, from_float: bool, in_text_field: bool) -> bool
         }
         target == PasteTarget::Swor
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(windows)]
+    {
+        let foreground = foreground_window();
+        let our_pid = std::process::id() as i32;
+        // Not is_focused(): it is false while the page inside the window has the keyboard
+        let main_has_keyboard = app
+            .get_webview_window("main")
+            .and_then(|win| win.hwnd().ok())
+            .is_some_and(|hwnd| hwnd.0 as isize == foreground);
+        // Nobody writes in the taskbar or the float. They count as no app, so the text goes to the
+        // app used before.
+        let frontmost = window_pid(foreground)
+            .filter(|pid| !is_taskbar(foreground) && (*pid != our_pid || main_has_keyboard));
+        let last_window = LAST_EXTERNAL_WINDOW.load(Ordering::Relaxed);
+        let last_external = window_pid(last_window).unwrap_or(0);
+
+        let target = choose_paste_target(
+            frontmost,
+            our_pid,
+            last_external,
+            from_float,
+            in_text_field && main_has_keyboard,
+        );
+        #[cfg(debug_assertions)]
+        eprintln!(
+            "[focus] from_float={from_float} in_text_field={in_text_field} \
+             main_has_keyboard={main_has_keyboard} frontmost={frontmost:?} swor={our_pid} \
+             last_external={last_external} -> {target:?}"
+        );
+
+        let window = match target {
+            PasteTarget::App(pid) if frontmost == Some(pid) => foreground,
+            PasteTarget::App(_) => last_window,
+            PasteTarget::Swor | PasteTarget::Nowhere => 0,
+        };
+        PREV_WINDOW.store(window, Ordering::Relaxed);
+        if window != 0 {
+            activate_window(window);
+        }
+        target == PasteTarget::Swor
+    }
+    #[cfg(not(any(target_os = "macos", windows)))]
     {
         let _ = (app, from_float, in_text_field);
         false
@@ -359,6 +491,38 @@ pub fn keep_float_from_activating(app: &AppHandle) {
     }
 }
 
+/// Keep the float from taking the keyboard, neither with a click nor when it is created. Call it
+/// before the windows are created: wry focuses the page of a new window unless `focus` is off.
+/// That makes the window the active one, even while it is hidden.
+///
+/// Not in tauri.conf.json, which macOS reads too.
+#[cfg(windows)]
+pub fn keep_float_from_activating(config: &mut tauri::Config) {
+    for window in &mut config.app.windows {
+        if window.label == FLOAT_LABEL {
+            window.focus = false;
+            window.focusable = false;
+        }
+    }
+}
+
+/// Show the float above all other windows or hide it, without activating it. Tao's `show()`
+/// activates a window. Tao doesn't learn about this change, so its `hide()` would do nothing:
+/// always use this for both.
+#[cfg(windows)]
+fn set_float_visible(win: &WebviewWindow, visible: bool) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        SetWindowPos, HWND_TOPMOST, SWP_HIDEWINDOW, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+        SWP_SHOWWINDOW,
+    };
+    let Ok(hwnd) = win.hwnd() else {
+        return;
+    };
+    let change = if visible { SWP_SHOWWINDOW } else { SWP_HIDEWINDOW };
+    let flags = change | SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE;
+    unsafe { SetWindowPos(hwnd.0 as _, HWND_TOPMOST, 0, 0, 0, 0, flags) };
+}
+
 #[tauri::command]
 pub fn show_float_window(app: AppHandle) {
     let Some(win) = app.get_webview_window("volume-float") else {
@@ -393,6 +557,8 @@ pub fn show_float_window(app: AppHandle) {
 
     // Tell the WKWebView to stop drawing its own opaque background
     let _ = win.with_webview(|wv| {
+        #[cfg(not(target_os = "macos"))]
+        let _ = wv;
         #[cfg(target_os = "macos")]
         {
             use objc::{msg_send, sel, sel_impl};
@@ -414,8 +580,11 @@ pub fn show_float_window(app: AppHandle) {
             let _: () = unsafe { msg_send![ns_win as *mut Object, orderFrontRegardless] };
         }
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(windows)]
+    set_float_visible(&win, true);
+    #[cfg(not(any(target_os = "macos", windows)))]
     let _ = win.show();
+    #[cfg(not(windows))]
     let _ = win.set_always_on_top(true);
 
     // Set position only on first show: restore saved position or default to bottom-right
@@ -457,6 +626,9 @@ pub(crate) fn hide_float(app: &AppHandle) {
             save_position(app, (pos.x as f64 / scale) as i32, (pos.y as f64 / scale) as i32);
         }
     }
+    #[cfg(windows)]
+    set_float_visible(&win, false);
+    #[cfg(not(windows))]
     let _ = win.hide();
     let _ = app.emit_to(FLOAT_LABEL, "float-hidden", ());
 }
@@ -570,6 +742,9 @@ fn collapse_float(win: &WebviewWindow) -> Option<PhysicalPosition<i32>> {
 /// setInterval, so the audio volume loop + chunk timers keep running during
 /// background dictation. The window is made click-through so the invisible
 /// frame can't eat clicks.
+///
+/// On Windows the window is really hidden, which also takes it off the taskbar. WebView2 is told
+/// not to slow down hidden pages by additionalBrowserArgs in tauri.conf.json.
 #[tauri::command]
 pub fn hide_dock_icon(app: AppHandle) {
     #[cfg(target_os = "macos")]
@@ -625,6 +800,11 @@ pub fn hide_dock_icon(app: AppHandle) {
             TRAY_HIDDEN.store(true, Ordering::Relaxed);
         }
     }
+    #[cfg(windows)]
+    if let Some(win) = app.get_webview_window("main") {
+        let _ = win.hide();
+        TRAY_HIDDEN.store(true, Ordering::Relaxed);
+    }
 }
 
 /// Show the main window and restore Dock icon. A window that wasn't hidden stays where it is.
@@ -676,6 +856,13 @@ pub fn show_dock_icon(app: AppHandle) {
 
             TRAY_HIDDEN.store(false, Ordering::Relaxed);
         }
+    }
+    #[cfg(windows)]
+    if let Some(win) = app.get_webview_window("main") {
+        let _ = win.show();
+        let _ = win.unminimize();
+        let _ = win.set_focus();
+        TRAY_HIDDEN.store(false, Ordering::Relaxed);
     }
 }
 

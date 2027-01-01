@@ -15,7 +15,23 @@ fn starts_hidden(mut args: impl Iterator<Item = String>) -> bool {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
+    #[cfg_attr(not(windows), allow(unused_mut))]
+    let mut context = tauri::generate_context!();
+    #[cfg(windows)]
+    commands::window::keep_float_from_activating(context.config_mut());
+
+    let builder = tauri::Builder::default();
+
+    // A second launch shows the window of the first and ends. macOS does this by itself, see
+    // RunEvent::Reopen. Has to be the first plugin, so that the second launch starts nothing else.
+    #[cfg(not(target_os = "macos"))]
+    let builder = builder.plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
+        if !starts_hidden(args.into_iter()) {
+            commands::window::show_main_window(app.clone());
+        }
+    }));
+
+    builder
         .plugin(tauri_plugin_autostart::init(
             tauri_plugin_autostart::MacosLauncher::LaunchAgent,
             Some(vec![AUTOSTART_ARG]),
@@ -33,12 +49,19 @@ pub fn run() {
             let show = MenuItem::with_id(app, "show", "Show Swor", true, None::<&str>)?;
             let menu = Menu::with_items(app, &[&show, &quit])?;
 
+            // macOS tints a black template image to suit the menu bar. Elsewhere it would be drawn
+            // as it is and not show up on a dark taskbar, so the app's own icon is used.
+            #[cfg(target_os = "macos")]
+            let tray_icon = tauri::include_image!("icons/tray-icon.png");
+            #[cfg(not(target_os = "macos"))]
+            let tray_icon = tauri::include_image!("icons/32x32.png");
+
             let _tray = TrayIconBuilder::new()
                 .menu(&menu)
                 // A left click opens the window, a right click the menu
                 .show_menu_on_left_click(false)
-                .icon_as_template(true)
-                .icon(tauri::include_image!("icons/tray-icon.png"))
+                .icon_as_template(cfg!(target_os = "macos"))
+                .icon(tray_icon)
                 .tooltip("Swor")
                 .on_tray_icon_event(|tray, event| {
                     if let TrayIconEvent::Click {
@@ -63,14 +86,21 @@ pub fn run() {
                 .build(app)?;
 
             // Track the last non-Swor frontmost app so paste always has a target
-            #[cfg(target_os = "macos")]
+            #[cfg(any(target_os = "macos", windows))]
             commands::window::start_frontmost_tracker();
 
             #[cfg(target_os = "macos")]
             commands::window::keep_float_from_activating(app.handle());
 
+            #[cfg(windows)]
+            commands::permissions::allow_microphone(app.handle());
+
             if starts_hidden(std::env::args()) {
                 commands::window::hide_dock_icon(app.handle().clone());
+            } else {
+                // The user can type right away. Does nothing if the window already has the keyboard.
+                #[cfg(windows)]
+                commands::window::show_main_window(app.handle().clone());
             }
 
             Ok(())
@@ -104,9 +134,10 @@ pub fn run() {
             commands::window::enter_recording_keepalive,
             commands::window::exit_recording_keepalive,
         ])
-        .build(tauri::generate_context!())
+        .build(context)
         .expect("error while building tauri application")
         .run(|app, event| match event {
+            #[cfg(target_os = "macos")]
             tauri::RunEvent::Reopen { .. } => commands::window::show_dock_icon(app.clone()),
             // The page turns closing into hiding (useCloseToMenuBar.ts). If it hasn't loaded, the
             // window really closes. The float would keep Swor alive with nothing to reopen: quit.

@@ -34,9 +34,50 @@ pub fn request_accessibility_access() {
     }
 }
 
+/// Let the main window's page use the microphone without WebView2 asking first. Its question names
+/// an address the user doesn't know and can't be seen while the window is hidden, so a recording
+/// would wait forever. Windows' own microphone setting still applies. Call once at app setup.
+#[cfg(windows)]
+pub fn allow_microphone(app: &tauri::AppHandle) {
+    use tauri::Manager;
+    use webview2_com::{
+        Microsoft::Web::WebView2::Win32::{
+            COREWEBVIEW2_PERMISSION_KIND, COREWEBVIEW2_PERMISSION_KIND_MICROPHONE,
+            COREWEBVIEW2_PERMISSION_STATE_ALLOW,
+        },
+        PermissionRequestedEventHandler,
+    };
+
+    let Some(win) = app.get_webview_window("main") else {
+        return;
+    };
+    // If any of this fails, WebView2 asks the user as before
+    let _ = win.with_webview(|webview| unsafe {
+        let Ok(page) = webview.controller().CoreWebView2() else {
+            return;
+        };
+        let handler = PermissionRequestedEventHandler::create(Box::new(|_, request| {
+            let Some(request) = request else {
+                return Ok(());
+            };
+            let mut kind = COREWEBVIEW2_PERMISSION_KIND::default();
+            request.PermissionKind(&mut kind)?;
+            if kind == COREWEBVIEW2_PERMISSION_KIND_MICROPHONE {
+                request.SetState(COREWEBVIEW2_PERMISSION_STATE_ALLOW)?;
+            }
+            Ok(())
+        }));
+        // The page holds on to the handler. The token is only needed to remove it.
+        let mut token = 0;
+        let _ = page.add_PermissionRequested(&handler, &mut token);
+    });
+}
+
 /// What macOS says about a permission.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize)]
 #[serde(rename_all = "kebab-case")]
+// Elsewhere everything is granted
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub enum Permission {
     Granted,
     Denied,

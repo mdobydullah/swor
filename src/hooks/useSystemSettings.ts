@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { useEffect, useRef } from "react";
+import { isMac } from "../lib/platform";
 import { syncLoginItem } from "../services/loginItemService";
 import { isInTauri } from "../services/sttService";
 
@@ -12,8 +13,9 @@ export function useSystemSettings() {
   // breaks dictation. There is no minimize event in Tauri v2, so we poll isMinimized()
   // and reroute it through hide_dock_icon, which makes the window invisible and restores it.
   useEffect(() => {
-    // The browser build has no native window to poll
-    if (!isInTauri()) return;
+    // The browser build has no native window to poll. On Windows a minimized window stays on the
+    // taskbar, as users expect: its page keeps its timers (additionalBrowserArgs, tauri.conf.json)
+    if (!isInTauri() || !isMac()) return;
 
     const win = getCurrentWindow();
     const poll = setInterval(async () => {

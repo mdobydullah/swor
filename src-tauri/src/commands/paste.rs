@@ -1,8 +1,8 @@
 use tauri::AppHandle;
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", windows))]
 use std::sync::atomic::Ordering;
 
-/// Atomically: hide float → restore focus → wait → Cmd+V.
+/// Atomically: hide float → restore focus → wait → Cmd+V (Ctrl+V outside macOS).
 /// Everything on the Rust side, no JS round-trips.
 ///
 /// Only for other apps: text for Swor's own field is inserted by JS.
@@ -14,25 +14,19 @@ pub async fn hide_and_paste(app: AppHandle) -> Result<(), String> {
     super::window::hide_float(&app);
 
     // 2. Restore focus to the paste target. Usually it still has it.
-    #[cfg(target_os = "macos")]
-    let target = {
-        let pid = super::window::PREV_APP_PID.swap(0, Ordering::Relaxed);
-        if pid <= 0 {
-            return Err("No other app was in use when you started.".into());
-        }
-        if !super::window::activate_app_pid(pid) {
-            return Err("The app you were dictating into was closed.".into());
-        }
-        pid
-    };
+    #[cfg(any(target_os = "macos", windows))]
+    let target = activate_target()?;
 
     // 3. Wait + simulate paste on a dedicated thread
     tauri::async_runtime::spawn_blocking(move || {
-        // Wait for macOS to fully activate the target app
+        // Wait for the system to fully activate the target app
         std::thread::sleep(std::time::Duration::from_millis(500));
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", windows))]
         if !wait_until_frontmost(target) {
-            return Err("macOS didn't switch back to the app you were dictating into.".into());
+            let system = if cfg!(windows) { "Windows" } else { "macOS" };
+            return Err(format!(
+                "{system} didn't switch back to the app you were dictating into."
+            ));
         }
 
         send_paste_keystroke()
@@ -41,12 +35,46 @@ pub async fn hide_and_paste(app: AppHandle) -> Result<(), String> {
     .map_err(|e| format!("Pasting stopped unexpectedly: {e}"))?
 }
 
+/// What identifies the paste target: the app's PID on macOS, the window's handle on Windows.
+#[cfg(target_os = "macos")]
+type Target = i32;
+#[cfg(windows)]
+type Target = isize;
+
+/// Bring the app chosen when the recording started back to the front.
+#[cfg(any(target_os = "macos", windows))]
+fn activate_target() -> Result<Target, String> {
+    #[cfg(target_os = "macos")]
+    use super::window::{activate_app_pid as activate, PREV_APP_PID as CHOSEN};
+    #[cfg(windows)]
+    use super::window::{activate_window as activate, PREV_WINDOW as CHOSEN};
+
+    let target = CHOSEN.swap(0, Ordering::Relaxed);
+    if target == 0 {
+        return Err("No other app was in use when you started.".into());
+    }
+    if !activate(target) {
+        return Err("The app you were dictating into was closed.".into());
+    }
+    Ok(target)
+}
+
+#[cfg(target_os = "macos")]
+fn is_frontmost(target: Target) -> bool {
+    super::window::frontmost_app_pid() == Some(target)
+}
+
+#[cfg(windows)]
+fn is_frontmost(target: Target) -> bool {
+    super::window::foreground_window() == target
+}
+
 /// Give a slow app another second. The keystroke goes to whatever app is frontmost, so
 /// it must not be sent before the target is.
-#[cfg(target_os = "macos")]
-fn wait_until_frontmost(pid: i32) -> bool {
+#[cfg(any(target_os = "macos", windows))]
+fn wait_until_frontmost(target: Target) -> bool {
     for _ in 0..20 {
-        if super::window::frontmost_app_pid() == Some(pid) {
+        if is_frontmost(target) {
             return true;
         }
         std::thread::sleep(std::time::Duration::from_millis(50));

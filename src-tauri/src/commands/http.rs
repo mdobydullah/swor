@@ -120,7 +120,9 @@ mod tests {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
         drop(listener);
-        assert_ne!(post(port, 1_000).unwrap_err(), TIMEOUT);
+        // Windows retries a refused connection for about 2 seconds. Connecting is given up after
+        // 1 second, so the whole request needs longer than that to tell the two apart.
+        assert_ne!(post(port, 5_000).unwrap_err(), TIMEOUT);
     }
 
     #[test]
