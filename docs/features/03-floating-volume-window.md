@@ -185,7 +185,12 @@ prevents that with `-[NSWindow _setPreventsActivation:]` and `set_focusable(fals
   rules above send the text back to the last other app.
 - Debug builds print the float's window properties at startup and every paste target
   decision to stderr, prefixed `[focus]`.
-- **Windows / Linux:** nothing prevents activation there. A click can focus the float;
+- **Windows:** the float is created with `focus: false` and `focusable: false` (`lib.rs`) and
+  shown and hidden with `SetWindowPos` and `SWP_NOACTIVATE` (`set_float_visible`). Tauri's own
+  `show()` would activate it. A tracker remembers the last foreground window of another app.
+  `save_focus` stores the target window and `hide_and_paste` brings it back before Ctrl+V.
+  Windows may refuse that switch. The text then stays on the clipboard and a notice says so.
+- **Linux:** nothing prevents activation there. A click can focus the float;
   pasting relies on the system returning focus to the previous window once it is hidden.
 
 ### Capabilities (`capabilities/float.json`)

@@ -47,9 +47,9 @@ Ollama works for AI cleanup but not for transcription, because it doesn't read t
 
 | Platform | Status |
 |----------|--------|
-| macOS 13 or later, Apple Silicon | Supported and tested. This is what 1.0.0 is released for |
+| macOS 13 or later, Apple Silicon | Supported and tested |
 | macOS 13 or later, Intel | Build from source, untested |
-| Windows | Planned for 1.1.0. Until then build from source, untested |
+| Windows 10 or 11, 64-bit | Supported and tested on Windows 11, since 1.1.0 |
 | Linux | Later. Until then build from source, untested |
 
 Swor is a desktop app. There is no mobile or web version.
@@ -74,6 +74,18 @@ That command removes the quarantine flag macOS puts on downloaded files. It chan
 
 Without Terminal, try to open Swor once, then open System Settings → Privacy & Security, scroll down and click **Open Anyway**. Apple describes this in [Safely open apps on your Mac](https://support.apple.com/en-us/102445). If macOS says the app is damaged, use the command.
 
+### Windows
+
+**Requirements:** Windows 10 or 11, 64-bit. Windows 11 is what Swor is tested on.
+
+1. Download the latest `-setup.exe` from [Releases](https://github.com/mdobydullah/swor/releases/latest). There is an `.msi` too, for those who prefer it.
+2. Swor is not signed with a code-signing certificate, so Windows may show **Windows protected your PC**. Click **More info**, then **Run anyway**.
+3. Follow the installer and open Swor. Then open **Settings → Transcription** and download a model or enter an API key.
+
+Windows asks for the microphone at your first recording. Pasting needs no permission. Swor can't paste into an app that runs as administrator: the text then stays on the clipboard.
+
+To update, quit Swor from its tray icon and run the new installer. Your settings, notes, history and models stay. To uninstall, use **Settings → Apps → Installed apps** in Windows. With the `-setup.exe` install, the uninstaller offers to delete your data, which is in `%APPDATA%\app.swor.dictate`.
+
 ### What macOS asks for
 
 1. **Microphone:** at your first recording.
@@ -82,13 +94,13 @@ Without Terminal, try to open Swor once, then open System Settings → Privacy &
 
 See [macOS Permissions](#macos-permissions). You can check all three in **Settings → Permissions**.
 
-### Update
+### Update on macOS
 
 Swor doesn't update itself or tell you about new versions. Quit it, download the new `.dmg`, replace the app in **Applications** and run the `xattr` command again. Your settings, notes, history and models stay.
 
 macOS then [asks for the permissions again](#after-an-update-or-a-rebuild).
 
-### Uninstall
+### Uninstall on macOS
 
 1. Turn off **Open at login** in **Settings → System** and quit Swor.
 2. Move Swor from **Applications** to the Trash.
@@ -144,17 +156,19 @@ When you run `npm run tauri dev`, macOS gives these permissions to the terminal 
 
 ## Closing the Window
 
-**Closing** the window keeps Swor in the menu bar, ready for your shortcut. The Dock icon goes away until you open the window again: click the menu bar icon or open Swor from **Applications**.
+**Closing** the window keeps Swor in the menu bar, ready for your shortcut. The Dock icon goes away until you open the window again: click the menu bar icon or open Swor from **Applications**. On Windows, Swor stays in the system tray, which may keep its icon behind the **^** arrow. Click the icon or open Swor from the Start menu.
 
-**Quitting:** right-click the menu bar icon and choose **Quit Swor** or press ⌘Q while the window is open.
+**Quitting:** right-click the menu bar or tray icon and choose **Quit Swor**. On macOS you can also press ⌘Q while the window is open.
 
-**Minimizing** the window always hides Swor in the menu bar. **Known issue:** quick record may not start reliably after that. If it doesn't, leave the window open behind other apps instead.
+**Minimizing** the window on macOS always hides Swor in the menu bar. On Windows it stays on the taskbar. **Known issue:** quick record may not start reliably after that. If it doesn't, leave the window open behind other apps instead.
 
 ## Opening at Login
 
 Swor opens at login by default and waits in the menu bar without showing its window. macOS tells you about it with a "background item added" notification the first time. To stop it, turn off **Open at login** in **Settings → System**.
 
 You can also switch Swor off in **System Settings → General → Login Items**. It then stays off until you switch it on again.
+
+On Windows, Swor waits in the system tray. You can also switch it off in **Settings → Apps → Startup**.
 
 ## Privacy
 
@@ -163,7 +177,7 @@ You can also switch Swor off in **System Settings → General → Login Items**.
 - **Cloud transcription** sends audio only to the provider selected for transcription.
 - **Model lists:** Settings asks the provider you selected which models it has, using your key.
 - **AI cleanup** sends text only to the provider selected under Settings → Intelligence, even when transcription is on-device.
-- **Stored on your computer:** settings, API keys, history, notes and models are in the app data folder (`~/Library/Application Support/app.swor.dictate` on macOS). API keys are **not encrypted** there. Settings exports contain them too, so don't share those files.
+- **Stored on your computer:** settings, API keys, history, notes and models are in the app data folder (`~/Library/Application Support/app.swor.dictate` on macOS, `%APPDATA%\app.swor.dictate` on Windows). API keys are **not encrypted** there. Settings exports contain them too, so don't share those files.
 
 ## Tech Stack
 

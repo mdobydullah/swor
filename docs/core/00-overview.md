@@ -6,7 +6,7 @@ Swor is a desktop voice dictation app. Speak and Swor transcribes your voice, cl
 
 **Languages:** New installs start with English. Users add any language Whisper or the on-device models know or a custom code. See [Multi-Language Support](../features/05-multi-language.md).
 
-**Platforms:** Desktop only. macOS 13 or later is supported and tested on Apple Silicon. Windows and Linux should build but are untested, see the [release plan](03-build-and-publish.md). `npm run dev` runs the frontend in a browser as a developer tool, without the Tauri features.
+**Platforms:** Desktop only. macOS 13 or later is supported and tested on Apple Silicon, Windows 10 and 11 on 64-bit PCs. Linux should build but is untested, see the [release plan](03-build-and-publish.md). `npm run dev` runs the frontend in a browser as a developer tool, without the Tauri features.
 
 ---
 

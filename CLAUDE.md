@@ -4,7 +4,7 @@
 
 ## Project Summary
 
-Desktop voice dictation app with on-device or cloud transcription and AI text cleanup. macOS is the tested platform. Windows and Linux are untested. No mobile or web version.
+Desktop voice dictation app with on-device or cloud transcription and AI text cleanup. macOS and Windows are the tested platforms. Linux is untested. No mobile or web version.
 Built with **Tauri 2 + React 19 + TypeScript 5 + Vite 6**.
 See [docs/core/00-overview.md](docs/core/00-overview.md) for the full tech stack and project structure.
 

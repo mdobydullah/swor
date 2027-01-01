@@ -2,6 +2,26 @@
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follow [Semantic Versioning](https://semver.org).
 
+## [1.1.0] - 2027-01-01
+
+First release for Windows 10 and 11, 64-bit.
+
+### Added
+
+- Windows installers, as `-setup.exe` and `.msi`
+- On Windows, closing the window keeps Swor in the system tray. Opening Swor again shows the running one
+- On Windows, dictated text goes to the window you were in when the recording started
+- Only one Swor runs at a time on Windows and Linux
+
+### Fixed
+
+- Swor didn't build on Windows and Linux
+
+### Known issues
+
+- The Windows installers aren't signed. See [Install](README.md#windows) for the extra step.
+- On Windows, Swor can't paste into an app that runs as administrator. The text stays on the clipboard.
+
 ## [1.0.0] - 2027-01-01
 
 First release, for Macs with Apple Silicon and macOS 13 or later.

@@ -146,11 +146,11 @@ The first time, a notice in the float says "Swor is still running in the menu ba
 
 "Quit Swor" in the menu of the menu bar icon and ⌘Q quit completely. The stores are saved [on the way out](../core/02-architecture.md#saving-files). ⌘Q asks macOS to end the app. It doesn't close the window first, so nothing intercepts it.
 
-**Implementation:** the `useCloseToMenuBar` hook intercepts `onCloseRequested` and invokes the Rust command `hide_dock_icon`. If the page hasn't loaded yet, nothing intercepts the close and the window is destroyed. `lib.rs` then quits Swor: the hidden float window would otherwise keep it running without a main window. On Windows and Linux, where `hide_dock_icon` does nothing, closing quits.
+**Implementation:** the `useCloseToMenuBar` hook intercepts `onCloseRequested` and invokes the Rust command `hide_dock_icon`. If the page hasn't loaded yet, nothing intercepts the close and the window is destroyed. `lib.rs` then quits Swor: the hidden float window would otherwise keep it running without a main window. On Windows `hide_dock_icon` hides the window, which takes it off the taskbar, and Swor stays in the system tray. Its page keeps running at full speed because of `additionalBrowserArgs` in `tauri.conf.json`. Minimizing is left alone there. Opening Swor again shows the running one (`tauri-plugin-single-instance`). On Linux, where `hide_dock_icon` does nothing, closing quits.
 
 #### Open at login
 
-`loginItemService.ts` adds and removes the login item with `tauri-plugin-autostart`. On macOS that is the LaunchAgent `~/Library/LaunchAgents/Swor.plist`, which starts the executable inside the app bundle with `--autostart`. With that argument, `lib.rs` starts Swor hidden. Any other launch shows the window.
+`loginItemService.ts` adds and removes the login item with `tauri-plugin-autostart`. On macOS that is the LaunchAgent `~/Library/LaunchAgents/Swor.plist`, which starts the executable inside the app bundle with `--autostart`. With that argument, `lib.rs` starts Swor hidden. Any other launch shows the window. On Windows the login item is the value `Swor` under `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`. `check_login_item` compares its path with the running program, so a copy started from another place corrects it. Switching Swor off in Windows' own Startup settings counts as off.
 
 - On by default for new installs. macOS shows a "background item added" notification the first time. A saved "off" stays off. Settings saved before the field existed mean off.
 - The first start passes the setting on to macOS (`loginItemSynced`). From then on the setting follows macOS at every start. A login item the user removed or switched off never comes back by itself.

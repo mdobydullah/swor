@@ -2,7 +2,7 @@
 
 ## Prerequisites
 
-On a Mac, macOS 13 or later. Intel Macs, Windows and Linux should build but are untested.
+On a Mac, macOS 13 or later. On a PC, Windows 10 or 11. Intel Macs and Linux should build but are untested.
 
 | Tool | Version | Install |
 |------|---------|---------|

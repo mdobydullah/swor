@@ -1,8 +1,8 @@
 # Build & Publish
 
-**Release plan:** 1.0.0 is the macOS release, for Apple Silicon. Windows is planned for 1.1.0 and Linux for later. Until then both can only be built from source and are untested.
+**Release plan:** 1.0.0 is the macOS release, for Apple Silicon. 1.1.0 adds Windows. Linux is planned for later. Until then it can only be built from source and is untested.
 
-Releases are made by hand on an Apple Silicon Mac and published on GitHub Releases. The app is ad-hoc signed and not notarized, because there is no Apple Developer membership behind it.
+Releases are made by hand, on an Apple Silicon Mac and on a Windows PC, and published on GitHub Releases. The Mac app is ad-hoc signed and not notarized, because there is no Apple Developer membership behind it. The Windows installers are not signed.
 
 ---
 
@@ -78,6 +78,47 @@ Download the DMG **with a browser** on a clean account or another Mac. Only then
 
 ---
 
+## Release for Windows
+
+On a 64-bit Windows PC with the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/#windows). Set the version as for macOS, or check out the commit that did.
+
+### 1. Build
+
+```bash
+npm ci && npm run tauri build
+```
+
+| Output in `src-tauri/target/release/bundle/` | |
+|---|---|
+| `nsis/Swor_1.1.0_x64-setup.exe` | The installer to publish |
+| `msi/Swor_1.1.0_x64_en-US.msi` | The same app as an MSI |
+
+Quit a running Swor first: the build can't replace a program that is in use.
+
+### 2. Verify
+
+`Get-FileHash` in PowerShell gives the SHA-256 of both files for the release notes.
+
+Run `src-tauri/target/release/swor.exe` and check:
+
+1. The window opens and has the keyboard.
+2. Closing it leaves Swor in the system tray. The shortcut still starts a recording.
+3. Starting `swor.exe` again shows the window of the running Swor. Task Manager lists one.
+4. `swor.exe --autostart` starts without a window.
+5. Dictating into another app pastes there. Clicking the float doesn't take the keyboard from that app.
+
+Running it adds this copy to the startup apps, unless **Open at login** is off. The installed Swor corrects the path when it starts.
+
+### 3. Publish
+
+Add both files to the release, with `gh release upload v1.1.0 <files>` if it exists already. Put the **Run anyway** step from the [README](../../README.md#windows) and the SHA-256 in the notes.
+
+### 4. Test the download
+
+Download the installer **with a browser**, so that Windows marks it as downloaded and SmartScreen shows. Install it, then go through the list under Verify with the installed app. Check **Settings → Apps → Startup** for Swor.
+
+---
+
 ## What Ad-Hoc Signing Means
 
 `"signingIdentity": "-"` in `tauri.conf.json` makes Tauri sign the bundle without a certificate. Without that line it wouldn't sign the bundle at all and `Entitlements.plist` and the hardened runtime wouldn't apply.
@@ -88,15 +129,14 @@ macOS ties permissions to the signature. An ad-hoc signature is different for ev
 
 ## Other Platforms
 
-Build on the platform you are building for. None of this has been tried with Swor.
+Build on the platform you are building for. Only Windows has been tried with Swor, see above.
 
 | Platform | Command | Output in `src-tauri/target/release/bundle/` |
 |----------|---------|--------|
 | macOS on Intel | `npm run tauri build` | `.app` and `.dmg` |
-| Windows | `npm run tauri build` | NSIS installer and `.msi` |
 | Linux | `npm run tauri build` | `.deb`, `.rpm` and `.AppImage` |
 
-- **Windows:** the NSIS installer has a language selector (`bundle.windows.nsis` in `tauri.conf.json`).
+- **Windows:** the NSIS installer has a language selector (`bundle.windows.nsis` in `tauri.conf.json`). `additionalBrowserArgs` there keeps WebView2 from slowing down the page of a hidden window and lets the start sound play without a click. Both windows need the same value.
 - **Linux:** install the [system libraries Tauri needs](https://v2.tauri.app/start/prerequisites/#linux) first.
 
 `npm run build` type-checks and writes only the frontend to `dist/`. The Tauri build runs it for you. The result is not a usable web app.
