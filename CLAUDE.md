@@ -13,7 +13,7 @@ See [docs/core/00-overview.md](docs/core/00-overview.md) for the full tech stack
 ## Key Architecture Rules
 
 - All API calls in `src/services/` only, never in components or stores
-- Requests only go to the provider the user selected. `resolveServer` in `src/lib/providerSetup.ts`, which `resolveProvider` builds on, is the only source of a base URL. Never add a default or fallback provider
+- Requests only go to the provider the user selected. `resolveServer` in `src/lib/providerSetup.ts`, which `resolveProvider` builds on, is the only source of a base URL. Never add a default or fallback provider. The check for updates (`updateService.ts`) is the only other request
 - **Zod** to validate JSON from external APIs and on-device commands
 - **TanStack Query** for async operations, never raw fetch in components
 - **Zustand** with persist middleware for state that survives restart
@@ -49,6 +49,7 @@ See [docs/core/00-overview.md](docs/core/00-overview.md) for the full tech stack
 | Float | `src/services/floatWindowService.ts` | Volume-float window show/hide |
 | Permissions | `src/services/permissionService.ts` | macOS microphone, Accessibility and Automation permissions: check and request. The only place for it |
 | Login item | `src/services/loginItemService.ts` | Open at login: the real state in macOS or Windows, on and off. The only caller of the autostart plugin |
+| Update | `src/services/updateService.ts` | Checks GitHub Releases for a newer version and installs it. The only caller of the updater plugin. Its state is in `updateStore` |
 | HTTP | `src/lib/http.ts` | CORS proxy (Rust in Tauri, Vite proxy in browser) and `withTimeout` |
 | Export/Import | `src/services/exportImportService.ts` | Settings & notes export (JSON) / import, history export, with native file dialogs. Fields and their checks are in `src/lib/settingsSchema.ts`, old formats in `src/lib/settingsMigration.ts` |
 | Notes Storage | `src/services/notesStorageService.ts` | Notes & folders CRUD (Tauri Store + localStorage fallback) |

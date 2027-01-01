@@ -1,6 +1,6 @@
 import { cn } from "@/lib/utils";
 import { Link, useRouterState } from "@tanstack/react-router";
-import { FileText, History, type LucideIcon, Mic, Settings } from "lucide-react";
+import { CircleArrowUp, FileText, History, type LucideIcon, Mic, Settings } from "lucide-react";
 import type { ReactNode } from "react";
 import { useAccessibilityPrompt } from "../hooks/useAccessibilityPrompt";
 import { useCloseToMenuBar } from "../hooks/useCloseToMenuBar";
@@ -9,6 +9,7 @@ import { useQuickRecord } from "../hooks/useQuickRecord";
 import { useQuickRecordShortcuts } from "../hooks/useQuickRecordShortcuts";
 import { SettingsModal } from "../pages/SettingsPage";
 import { useSettingsModalStore } from "../stores/settingsModalStore";
+import { useUpdateStore } from "../stores/updateStore";
 import { AccessibilityDialog } from "./AccessibilityDialog";
 import { QuickRecordNotice } from "./QuickRecordNotice";
 import { ThemeToggle } from "./ThemeToggle";
@@ -50,6 +51,8 @@ export function AppLayout({ children }: AppLayoutProps) {
   useCloseToMenuBar(quickRecord.status !== "idle");
 
   const hasPermissionProblem = usePermissionProblem();
+  const update = useUpdateStore((s) => s.state);
+  const newVersion = update.status === "available" ? update.version : null;
   useRefreshPermissionsOnFocus();
 
   function isActive(to: string): boolean {
@@ -83,6 +86,19 @@ export function AppLayout({ children }: AppLayoutProps) {
             </Link>
           ))}
         </nav>
+
+        {newVersion && (
+          <div className="px-2.5">
+            <button
+              type="button"
+              onClick={() => setSettingsOpen(true, "about")}
+              className={cn(navItemCls(false), "text-accent-ink [&>svg]:text-accent-ink")}
+            >
+              <CircleArrowUp size={15} aria-hidden="true" />
+              Update to {newVersion}
+            </button>
+          </div>
+        )}
 
         <div className="flex items-center gap-1 px-2.5 py-2.5">
           <button

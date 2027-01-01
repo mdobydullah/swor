@@ -112,11 +112,12 @@ The [Setup Guide](docs/core/01-setup.md) has more details and troubleshooting.
 
 - **Closing the window** keeps Swor in the menu bar or the system tray, ready for your shortcut. To quit, right-click its icon there and choose **Quit Swor**.
 - **Swor opens at login** by default, without showing its window. To stop it, turn off **Open at login** in **Settings → System**.
-- **Swor doesn't update itself** or tell you about new versions. Install the new version over the old one. Your settings, notes, history and models stay.
+- **Updates:** when Swor starts, it checks for a newer version. **Settings → About** then offers to install it and Swor starts again. Your settings, notes, history and models stay. Versions up to 1.1.0 don't do this: install the next one by hand once.
 
 ## Privacy
 
-- **No Swor server:** Swor has no account and no backend. Requests go straight from your computer to the provider you selected.
+- **No Swor server:** Swor has no account and no backend. Requests go straight from your computer to the provider you selected. The check for updates is the only other request.
+- **Updates:** when Swor starts, it asks its release page on GitHub whether there is a newer version. It sends nothing about you. Turn it off under **Check for updates** in **Settings → About**.
 - **On-device transcription** sends nothing. Downloading a model contacts Hugging Face.
 - **Cloud transcription** sends audio only to the provider selected for transcription.
 - **Model lists:** Settings asks the provider you selected which models it has, using your key.

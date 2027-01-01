@@ -179,6 +179,20 @@ macOS only (`PermissionsSection.tsx`). What Swor needs from macOS, each with its
 - App icon, name and version (`getVersion()` in the app, `package.json` in browser dev mode)
 - That Swor is free and open source and where keys, notes, audio and text go.
 - Credit for TinyASR, with a link. The licenses are in `THIRD-PARTY-NOTICES.md`, which is also in the app bundle
+- Updates, in the installed app only (`UpdateGroup`, hidden in development builds and in the browser)
+
+#### Updates
+
+| Row | Control | Notes |
+|-----|---------|-------|
+| Check for updates | Toggle (`autoUpdate`) | On by default. When Swor starts, it asks GitHub Releases for `latest.json` and compares the version with its own. A failure at startup is not shown, because the computer may not be online yet |
+| Status | **Check now** or **Update and restart** | What the check found. **Check now** also works with the toggle off and shows a failure |
+
+- `updateService.ts` is the only caller of `@tauri-apps/plugin-updater`. `updateStore` holds the state: `idle`, `checking`, `current`, `available`, `installing` with a progress or `failed` with a message for the user.
+- While an update is available, the sidebar shows **Update to** and the version above **Settings**. It opens Settings → About.
+- **Update and restart** downloads the file, which the plugin checks against the public key in `tauri.conf.json`, installs it and calls `relaunch()`. On Windows the installer runs in `passive` mode, closes Swor and starts the new version.
+- Swor never installs an update without that click. On Windows the installer closes the app, which would end a recording. On macOS the new version has another ad-hoc signature, so the paste permission has to be [allowed again](../install/macos.md#after-an-update-or-a-rebuild). About says so before the update.
+- How the files for an update get into a release is in [Build & Publish](../core/03-build-and-publish.md#updates).
 
 ---
 
@@ -237,6 +251,7 @@ interface Settings {
   historyLimit: 100 | 1000 | "all"
   launchAtLogin: boolean
   loginItemSynced: boolean  // internal, never exported
+  autoUpdate: boolean
 }
 ```
 

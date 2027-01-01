@@ -6,6 +6,100 @@ Releases are made by hand on an Apple Silicon Mac and on a Windows PC. They are 
 
 ---
 
+## One Release From Several Machines
+
+Every platform is built on its own system, so a release with more than one platform takes more than one machine. A GitHub release is stored on GitHub, not on the machine that made it. Any machine that is logged in with `gh` can create it, add files to it or publish it. The order of the machines doesn't matter.
+
+1. **Set the version** once, as described under [Release for macOS](#1-set-the-version). Commit and push to `main`.
+2. **On the first machine:** `git pull`, build with `npm ci && npm run release` and verify. Then create a draft with its files:
+
+   ```bash
+   gh release create v1.1.0 <files> --draft --target main \
+     --title "Swor 1.1.0" --notes-file <notes.md>
+   ```
+
+   A draft is not public and has no tag yet. Write `<add after building>` in the notes where the SHA-256 of a file from another machine belongs.
+3. **On every other machine:** `git pull`, build with `npm ci && npm run release` and verify. Then add its files to the same draft:
+
+   ```bash
+   gh release upload v1.1.0 <files>
+   ```
+
+   Put the SHA-256 of these files in the notes. `gh release view v1.1.0 --json body -q .body > notes.md` fetches them, `gh release edit v1.1.0 --notes-file notes.md` saves them.
+4. **On every machine**, the first one too, once the draft exists: add this build to the [update files](#updates).
+
+   ```bash
+   node scripts/update-manifest.mjs --upload
+   ```
+5. **Publish** from any machine or on the GitHub website, once every file is there and tested:
+
+   ```bash
+   gh release edit v1.1.0 --draft=false
+   ```
+
+   This makes the release public and creates the tag `v1.1.0` on the newest commit of `main`.
+
+Don't push to `main` between the first build and publishing. Every machine has to build the same commit and the tag goes to whatever `main` points to when the release is published. If a build needs a fix, push it, then build again on the machines that already built.
+
+`gh release list` shows the draft. 1.1.0 was made this way: the draft with the two Windows installers came from the PC, the DMG from the Mac.
+
+---
+
+## Updates
+
+Installed copies of Swor ask `https://github.com/mdobydullah/swor/releases/latest/download/latest.json` for the newest version when they start (`plugins.updater` in `tauri.conf.json`). That address always leads to the newest published release, so a draft is never offered. The file names the version and, for every platform, the file to install and its signature. Swor installs nothing whose signature doesn't fit the public key it was built with.
+
+### The updater key
+
+This key has nothing to do with Apple or Windows code signing. It was made once with:
+
+```bash
+npm run tauri signer generate -- -w ~/.tauri/swor.key --ci -p ""
+```
+
+- The **public key** (`swor.key.pub`) is the `pubkey` in `tauri.conf.json`.
+- The **private key** (`swor.key`) has to be on every machine that builds a release, in `~/.tauri/`. Never commit it. It has no password, so whoever has the file can sign updates for Swor.
+- **Keep a copy somewhere safe.** Without the private key no update can be signed. Installed copies then refuse every update and every user has to install the next version by hand.
+
+Before a release build, tell Tauri where the key is. Set the empty password too. Without it the build stops to ask for one:
+
+```bash
+# macOS and Linux
+export TAURI_SIGNING_PRIVATE_KEY="$HOME/.tauri/swor.key"
+export TAURI_SIGNING_PRIVATE_KEY_PASSWORD=""
+```
+
+```powershell
+# Windows
+$env:TAURI_SIGNING_PRIVATE_KEY = "$HOME\.tauri\swor.key"
+$env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD = ""
+```
+
+### Update files
+
+`npm run release` is `tauri build` with `src-tauri/tauri.release.conf.json`, which turns on `createUpdaterArtifacts`. It fails without the key. `npm run tauri build` needs no key and makes no update files, which is what building from source needs.
+
+| Platform | The file an update installs | Signature |
+|----------|-----------------------------|-----------|
+| macOS | `macos/Swor.app.tar.gz` | `macos/Swor.app.tar.gz.sig` |
+| Windows | The installers themselves | `nsis/Swor_1.1.0_x64-setup.exe.sig` and `msi/Swor_1.1.0_x64_en-US.msi.sig` |
+
+`node scripts/update-manifest.mjs --upload` does the rest, on every machine after its build:
+
+1. It fetches `latest.json` from the release, if another machine added one already.
+2. It adds this machine's platform with the content of the `.sig` file and the address the file will have. On macOS it first copies the archive to `Swor_1.1.0_aarch64.app.tar.gz`.
+3. It uploads the update files and the new `latest.json` to the release.
+
+Without `--upload` it only writes `src-tauri/target/release/bundle/latest.json` and lists the files. The `.sig` files are not uploaded: their content is in `latest.json`.
+
+A copy installed from the `-setup.exe` is updated with the `-setup.exe`, one installed from the `.msi` with the `.msi`. Versions up to 1.1.0 have no updater and are updated by hand.
+
+### Test an update
+
+An update can only be tested from a version that has the updater. After publishing, open the previous version: **Update to** and the new version shows above **Settings**. **Update and restart** in Settings → About has to end with the new version in About. If a platform is missing from `latest.json`, Swor on that platform finds no update and says nothing.
+
+---
+
 ## Release for macOS
 
 ### 1. Set the version
@@ -23,16 +117,19 @@ Settings → About shows the version from `tauri.conf.json`. Set the date in `CH
 
 ### 2. Build
 
+Set the [updater key](#the-updater-key) first.
+
 ```bash
-npm ci && npm run tauri build
+npm ci && npm run release
 ```
 
 | Output in `src-tauri/target/release/bundle/` | |
 |---|---|
 | `dmg/Swor_1.1.0_aarch64.dmg` | The file to publish |
 | `macos/Swor.app` | The same app |
+| `macos/Swor.app.tar.gz` and `.sig` | What an [update](#updates) installs |
 
-Creating the DMG drives Finder to lay out its window. It needs a logged-in desktop session and macOS may ask to let the terminal control Finder. Without one, `npm run tauri build -- --bundles app` builds the app only.
+Creating the DMG drives Finder to lay out its window. It needs a logged-in desktop session and macOS may ask to let the terminal control Finder. Without one, `npm run release -- --bundles app` builds the app only.
 
 ### 3. Verify
 
@@ -64,6 +161,8 @@ gh release create v1.1.0 \
   --title "Swor 1.1.0" --notes-file <notes.md>
 ```
 
+This publishes at once and is for a release with macOS files only. Run `node scripts/update-manifest.mjs --upload` right after it. When other machines add files, use a draft, see [One Release From Several Machines](#one-release-from-several-machines).
+
 Put the changelog entry, the requirements, the `xattr` command from the [README](../../README.md#macos) and the SHA-256 in the notes.
 
 ### 5. Test the download
@@ -84,14 +183,17 @@ On a 64-bit Windows PC with the [Tauri prerequisites](https://v2.tauri.app/start
 
 ### 1. Build
 
+Set the [updater key](#the-updater-key) first.
+
 ```bash
-npm ci && npm run tauri build
+npm ci && npm run release
 ```
 
 | Output in `src-tauri/target/release/bundle/` | |
 |---|---|
 | `nsis/Swor_1.1.0_x64-setup.exe` | The installer to publish |
 | `msi/Swor_1.1.0_x64_en-US.msi` | The same app as an MSI |
+| A `.sig` file next to each | Its signature for [updates](#updates) |
 
 Quit a running Swor first: the build can't replace a program that is in use.
 
@@ -111,7 +213,7 @@ Running it adds this copy to the startup apps, unless **Open at login** is off. 
 
 ### 3. Publish
 
-Add both files to the release, with `gh release upload v1.1.0 <files>` if it exists already. Put the **Run anyway** step from the [README](../../README.md#windows) and the SHA-256 in the notes.
+Add both files to the release, with `gh release upload v1.1.0 <files>` if it exists already, see [One Release From Several Machines](#one-release-from-several-machines). Then run `node scripts/update-manifest.mjs --upload`. Put the **Run anyway** step from the [README](../../README.md#windows) and the SHA-256 in the notes.
 
 ### 4. Test the download
 
@@ -137,7 +239,7 @@ Build on the platform you are building for. Only Windows has been tried with Swo
 | Linux | `npm run tauri build` | `.deb`, `.rpm` and `.AppImage` |
 
 - **Windows:** the NSIS installer has a language selector (`bundle.windows.nsis` in `tauri.conf.json`). `additionalBrowserArgs` there keeps WebView2 from slowing down the page of a hidden window and lets the start sound play without a click. Both windows need the same value.
-- **Linux:** install the [system libraries Tauri needs](https://v2.tauri.app/start/prerequisites/#linux) first.
+- **Linux:** install the [system libraries Tauri needs](https://v2.tauri.app/start/prerequisites/#linux) first. Nobody has built or run Swor on Linux yet, so expect the first build to need fixes. Its files join a release like those of any other machine, see [One Release From Several Machines](#one-release-from-several-machines).
 
 `npm run build` type-checks and writes only the frontend to `dist/`. The Tauri build runs it for you. The result is not a usable web app.
 

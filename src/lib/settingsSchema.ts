@@ -142,6 +142,7 @@ const FIELDS: { [K in keyof ExportedSettings]: Field<K> } = {
     schema: z.union([z.literal(100), z.literal(1000), z.literal("all")]),
   },
   launchAtLogin: { label: "Open at login", schema: z.boolean() },
+  autoUpdate: { label: "Check for updates", schema: z.boolean() },
 };
 
 export interface ParsedSettings {

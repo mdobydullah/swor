@@ -2,6 +2,17 @@
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follow [Semantic Versioning](https://semver.org).
 
+## [Unreleased]
+
+### Added
+
+- Swor checks for a newer version when it starts and installs it from **Settings → About**. Turn the check off under **Check for updates**
+
+### Known issues
+
+- Versions up to 1.1.0 don't update themselves. Install this one by hand once.
+- On macOS, pasting has to be allowed again after every update, because Swor isn't signed with an Apple Developer ID.
+
 ## [1.1.0] - 2027-01-01
 
 First release for Windows 10 and 11, 64-bit.

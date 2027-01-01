@@ -3,6 +3,7 @@ import appIcon from "../../../src-tauri/icons/128x128.png";
 import { SettingsGroup, SettingsRow } from "../../components/ui/SettingsGroup";
 import { getAppVersion } from "../../services/appService";
 import { ExternalLink } from "./ExternalLink";
+import { UpdateGroup } from "./UpdateGroup";
 
 const DATA_HELP =
   "API keys, notes and history are stored on this device. Audio is sent only to the transcription provider you choose. Text is sent only to the one you choose for Intelligence. On-device transcription sends no audio.";
@@ -50,6 +51,8 @@ export function AboutSection() {
           </span>
         </SettingsRow>
       </SettingsGroup>
+
+      <UpdateGroup />
     </>
   );
 }

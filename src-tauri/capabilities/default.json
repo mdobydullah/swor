@@ -22,6 +22,8 @@
     "autostart:allow-disable",
     "autostart:allow-is-enabled",
     "core:window:allow-hide",
+    "updater:default",
+    "process:allow-restart",
     {
       "identifier": "http:default",
       "allow": [

@@ -47,7 +47,7 @@ See [Floating Volume Window & Quick Record](../features/03-floating-volume-windo
 
 ## Service Layer
 
-All external API calls live in `src/services/`. Components and stores never call APIs directly. The base URL always comes from `src/lib/providerSetup.ts` (`resolveProvider` or `resolveServer` where no model is needed), so a request can only go to the provider the user selected.
+All external API calls live in `src/services/`. Components and stores never call APIs directly. The base URL always comes from `src/lib/providerSetup.ts` (`resolveProvider` or `resolveServer` where no model is needed), so a request can only go to the provider the user selected. The one exception is the check for updates, which the updater plugin sends to GitHub Releases (`plugins.updater.endpoints` in `tauri.conf.json`).
 
 | Service | File | Purpose |
 |---------|------|---------|
@@ -65,6 +65,7 @@ All external API calls live in `src/services/`. Components and stores never call
 | **Float Window** | `floatWindowService.ts` | Show/hide the volume-float window |
 | **Permissions** | `permissionService.ts` | macOS permissions (microphone, pasting, System Events): check and request |
 | **Login Item** | `loginItemService.ts` | Opening Swor at login: real state, on and off |
+| **Update** | `updateService.ts` | Checks GitHub Releases for a newer version at startup, installs it and restarts Swor |
 | **App** | `appService.ts` | App version |
 | **HTTP Proxy** | `src/lib/http.ts` | Routes fetch calls through Rust in Tauri, through Vite proxy in browser. Every request has a time limit |
 
@@ -91,6 +92,7 @@ Detection: `window.__TAURI_INTERNALS__` or `window.__TAURI__`.
 | **Settings** | `settingsStore.ts` | Yes (Tauri Store) | API keys, providers, models, preferences |
 | **Settings Modal** | `settingsModalStore.ts` | No | Open state and section |
 | **Shortcuts** | `shortcutStore.ts` | No | Why the system refused a shortcut |
+| **Update** | `updateStore.ts` | No | Where an update stands: checking, available, installing, failed |
 
 ### Persistence Pattern
 

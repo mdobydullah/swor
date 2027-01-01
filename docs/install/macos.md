@@ -54,7 +54,11 @@ When you run `npm run tauri dev`, macOS gives these permissions to the terminal 
 
 ## Update
 
-Swor doesn't update itself or tell you about new versions. Quit it, download the new `.dmg`, replace the app in **Applications** and run the `xattr` command again. Your settings, notes, history and models stay.
+When Swor starts, it asks its release page on GitHub whether there is a newer version. If there is, **Update to** and the version shows above **Settings**. Click it, then **Update and restart** in **Settings → About**. Swor downloads the update, checks its signature, installs it and starts again. Your settings, notes, history and models stay. The `xattr` command is not needed after an update.
+
+To stop the check, turn off **Check for updates** in **Settings → About**. **Check now** there still looks when you ask.
+
+**By hand:** versions up to 1.1.0 don't update themselves. Quit Swor, download the new `.dmg`, replace the app in **Applications** and run the `xattr` command again.
 
 macOS then [asks for the permissions again](#after-an-update-or-a-rebuild).
 

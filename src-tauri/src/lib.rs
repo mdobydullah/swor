@@ -44,6 +44,8 @@ pub fn run() {
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .plugin(tauri_plugin_process::init())
         .setup(|app| {
             let quit = MenuItem::with_id(app, "quit", "Quit Swor", true, None::<&str>)?;
             let show = MenuItem::with_id(app, "show", "Show Swor", true, None::<&str>)?;

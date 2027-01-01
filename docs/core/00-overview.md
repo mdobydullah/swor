@@ -91,6 +91,8 @@ swor/
 │   ├── capabilities/             # Permissions per window
 │   ├── Cargo.toml
 │   └── tauri.conf.json
+├── scripts/
+│   └── update-manifest.mjs       # Adds a build to latest.json, the file updates are found with
 ├── docs/                         # Project documentation (you are here)
 ├── CONTRIBUTING.md
 └── CLAUDE.md                     # AI assistant instructions

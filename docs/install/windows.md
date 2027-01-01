@@ -24,7 +24,11 @@ Swor can't paste into an app that runs as administrator: the text then stays on 
 
 ## Update
 
-Swor doesn't update itself or tell you about new versions. Quit Swor from its tray icon and run the new installer. Your settings, notes, history and models stay.
+When Swor starts, it asks its release page on GitHub whether there is a newer version. If there is, **Update to** and the version shows above **Settings**. Click it, then **Update and restart** in **Settings → About**. Swor downloads the installer, checks its signature and runs it. The installer closes Swor and starts the new version. Your settings, notes, history and models stay.
+
+To stop the check, turn off **Check for updates** in **Settings → About**. **Check now** there still looks when you ask.
+
+**By hand:** versions up to 1.1.0 don't update themselves. Quit Swor from its tray icon and run the new installer.
 
 ---
 

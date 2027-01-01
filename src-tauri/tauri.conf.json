@@ -77,5 +77,14 @@
       "icons/icon.icns",
       "icons/icon.ico"
     ]
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IERERURCNjEzNjM1MjkxMzQKUldRMGtWSmpFN2J0M2ZndGFFcFpGd3owQVpYQ0didkU5SFYvSWRJYnA4MGNrU3BZL043U2FrNEEK",
+      "endpoints": ["https://github.com/mdobydullah/swor/releases/latest/download/latest.json"],
+      "windows": {
+        "installMode": "passive"
+      }
+    }
   }
 }

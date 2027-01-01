@@ -4,6 +4,7 @@ import { useEffect, useRef } from "react";
 import { isMac } from "../lib/platform";
 import { syncLoginItem } from "../services/loginItemService";
 import { isInTauri } from "../services/sttService";
+import { checkForUpdateAtStartup } from "../services/updateService";
 
 export function useSystemSettings() {
   const hasSyncedRef = useRef(false);
@@ -35,5 +36,7 @@ export function useSystemSettings() {
     syncLoginItem().catch(() => {
       // Settings → System shows the real state and what went wrong
     });
+    // Settings → About shows what it found
+    void checkForUpdateAtStartup();
   }, []);
 }

@@ -109,6 +109,8 @@ export interface Settings {
   /** Whether the choice was passed on to macOS. From then on, macOS's own switch wins. */
   loginItemSynced: boolean;
   keepInClipboard: boolean;
+  /** Whether Swor asks GitHub for a newer version when it starts. `updateService` acts on it. */
+  autoUpdate: boolean;
 }
 
 interface SettingsStore extends Settings {
@@ -150,6 +152,7 @@ interface SettingsStore extends Settings {
   setFloatWidgetOpacity: (v: number) => void;
   setFloatWidgetTextColor: (v: string) => void;
   setKeepInClipboard: (enabled: boolean) => void;
+  setAutoUpdate: (enabled: boolean) => void;
 }
 
 /**
@@ -226,6 +229,7 @@ export const useSettingsStore = create<SettingsStore>()(
       launchAtLogin: true,
       loginItemSynced: false,
       keepInClipboard: true,
+      autoUpdate: true,
 
       setDefaultLanguage: (lang) => set({ defaultLanguage: lang }),
       setLanguages: (languages) => set({ languages }),
@@ -267,6 +271,7 @@ export const useSettingsStore = create<SettingsStore>()(
       setFloatWidgetOpacity: (v) => set({ floatWidgetOpacity: v }),
       setFloatWidgetTextColor: (v) => set({ floatWidgetTextColor: v }),
       setKeepInClipboard: (enabled) => set({ keepInClipboard: enabled }),
+      setAutoUpdate: (enabled) => set({ autoUpdate: enabled }),
     }),
     {
       name: "settings",
