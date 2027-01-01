@@ -179,7 +179,7 @@ On a 64-bit Windows PC with the [Tauri prerequisites](https://v2.tauri.app/start
 
 ### 1. Build
 
-Set the [updater key](#the-updater-key) first.
+Open **Git Bash**, set the [updater key](#the-updater-key) there and build in the same window. PowerShell and the Command Prompt can't pass the empty password on, so the build never ends.
 
 ```bash
 npm ci && npm run release
@@ -192,6 +192,8 @@ npm ci && npm run release
 | A `.sig` file next to each | Its signature for [updates](#updates) |
 
 Quit a running Swor first: the build can't replace a program that is in use.
+
+After the build, `git status` may list `src-tauri/Cargo.toml` as modified. The build wrote it again with other line endings and changed nothing else. `git checkout src-tauri/Cargo.toml` clears it. Don't commit it.
 
 ### 2. Verify
 
