@@ -84,7 +84,7 @@ macOS treats every new version as a different app, so pasting stops working even
 2. Swor is not signed with a code-signing certificate, so Windows may show **Windows protected your PC**. Click **More info**, then **Run anyway**.
 3. Follow the installer and open Swor. Then open **Settings → Transcription** and download a model or enter an API key.
 
-Windows asks for the microphone at your first recording. Pasting needs no permission. [Swor on Windows](docs/install/windows.md) has the rest, including how to update or uninstall.
+Windows does not ask for the microphone. If a recording fails, open **Settings → Privacy & security → Microphone** in Windows and let desktop apps use your microphone. Pasting needs no permission. [Swor on Windows](docs/install/windows.md) has the rest, including how to update or uninstall.
 
 ### Build from source
 
@@ -123,43 +123,11 @@ The [Setup Guide](docs/core/01-setup.md) has more details and troubleshooting.
 - **AI cleanup** sends text only to the provider selected under Settings → Intelligence, even when transcription is on-device.
 - **Stored on your computer:** settings, API keys, history, notes and models are in the app data folder (`~/Library/Application Support/app.swor.dictate` on macOS, `%APPDATA%\app.swor.dictate` on Windows). API keys are **not encrypted** there. Settings exports contain them too, so don't share those files.
 
-## Tech Stack
-
-| | Technology |
-|-|-----------|
-| Shell | Tauri 2 (Rust) |
-| On-device speech | TinyASR |
-| Frontend | React 19 + TypeScript 5 |
-| Build | Vite 6 |
-| Styling | Tailwind CSS v4, own component set |
-| Icons | Lucide |
-| State | Zustand, TanStack Query |
-| Routing | TanStack Router |
-| Linting | Biome |
-
 ## Documentation
 
-| Doc | Description |
-|-----|-------------|
-| [Overview](docs/core/00-overview.md) | Tech stack, project structure |
-| [Setup](docs/core/01-setup.md) | Prerequisites, run, checks, troubleshooting |
-| [Architecture](docs/core/02-architecture.md) | Pipelines, services, stores, data flow |
-| [Build & Publish](docs/core/03-build-and-publish.md) | Production builds, releases, signing |
-| [Swor on macOS](docs/install/macos.md) | Install, permissions, update, uninstall |
-| [Swor on Windows](docs/install/windows.md) | Install, permissions, update, uninstall |
-| [Recording & STT](docs/features/00-recording-and-stt.md) | Audio recording, chunking, transcription engines |
-| [AI Text Cleanup](docs/features/01-ai-text-cleanup.md) | Cleanup, tones, actions, error messages |
-| [Settings](docs/features/02-settings.md) | Settings sections, provider configuration |
-| [Quick Record & Floating Window](docs/features/03-floating-volume-window.md) | Global shortcut, pasting, macOS permissions |
-| [Theming](docs/features/04-theming.md) | Light and dark mode, design tokens, components |
-| [Multi-Language](docs/features/05-multi-language.md) | Language list, custom codes, status per engine |
-| [Notes](docs/features/06-notes.md) | Notes, folders, voice input |
-| [Export / Import](docs/features/07-export-import.md) | Settings, notes and history as files |
-| [Dictionary](docs/features/08-dictionary.md) | Terms, replacements, hints for speech models |
-| [History](docs/features/09-history.md) | Search, limit, export |
-| [Code Style](docs/contributing/00-code-style.md) | Conventions, constraints, patterns |
-
-Changes in each version are in the [Changelog](CHANGELOG.md).
+- **Using Swor:** [on macOS](docs/install/macos.md), [on Windows](docs/install/windows.md), [Changelog](CHANGELOG.md)
+- **Features:** [Recording & STT](docs/features/00-recording-and-stt.md), [AI Text Cleanup](docs/features/01-ai-text-cleanup.md), [Settings](docs/features/02-settings.md), [Quick Record & Floating Window](docs/features/03-floating-volume-window.md), [Theming](docs/features/04-theming.md), [Multi-Language](docs/features/05-multi-language.md), [Notes](docs/features/06-notes.md), [Export / Import](docs/features/07-export-import.md), [Dictionary](docs/features/08-dictionary.md), [History](docs/features/09-history.md)
+- **Development:** [Overview and tech stack](docs/core/00-overview.md), [Setup](docs/core/01-setup.md), [Architecture](docs/core/02-architecture.md), [Build & Publish](docs/core/03-build-and-publish.md), [Code Style](docs/contributing/00-code-style.md)
 
 ## Contributing
 

@@ -30,7 +30,7 @@ interface SavedLanguage {
 
 ### Custom codes
 
-The last option in "Add language" takes any code (letters, numbers, `-`, `_`, `.`; at most 35 characters) and a name. The code is sent to the transcription service as it is. Swor can't check whether the service knows it.
+The last option in "Add language" takes any code (letters, numbers, `-`, `_`, `.`, starting with a letter or number; at most 35 characters; not `auto`) and a name. The code is sent to the transcription service as it is. Swor can't check whether the service knows it.
 
 ---
 
@@ -52,7 +52,7 @@ The last option in "Add language" takes any code (letters, numbers, `-`, `_`, `.
 | Setting | Groq, OpenAI, Custom | On-device |
 |---------|----------------------|-----------|
 | Auto-detect | No `language` field | One of the user's languages with an installed model, see [On-device STT](00-recording-and-stt.md#on-device-stt-tinyasr) |
-| A language | `language=<code>` | `x-asr-language: <code>` |
+| A language | `language=<code>`. For `gpt-transcribe`: `languages[]=<code>` | `x-asr-language: <code>` |
 
 Prompts get the name and the code for `{language}`, for example `Bangla (bn)` or `auto`.
 

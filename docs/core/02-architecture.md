@@ -122,13 +122,13 @@ Tauri commands exposed to the frontend:
 | `asr_list_models`, `asr_download_model`, `asr_delete_model` | `commands/asr.rs` | Manage on-device models |
 | `asr_check_ready`, `asr_transcribe` | `commands/asr.rs` | Transcribe on-device |
 | `check_accessibility_access`, `request_accessibility_access` | `commands/permissions.rs` | macOS paste permission |
-| `check_login_item` | `commands/login_item.rs` | Whether macOS blocks the login item or it points at another place |
+| `check_login_item` | `commands/login_item.rs` | Whether the login item points at another place, on macOS also whether macOS blocks it |
 | `save_store` | `commands/storage.rs` | Save a store file without risking the old one |
 | `http_get`, `http_post` | `commands/http.rs` | Proxy HTTP requests through Rust (bypasses CORS), with a time limit |
 | `save_focus` | `commands/window.rs` | Choose the paste target (Swor or another app) before showing the float |
 | `show_float_window` | `commands/window.rs` | Show + position the float window |
 | `hide_float_window` | `commands/window.rs` | Hide the float window |
-| `hide_and_paste` | `commands/paste.rs` | Atomic: hide float + restore focus + simulate Cmd+V |
+| `hide_and_paste` | `commands/paste.rs` | Atomic: hide float + restore focus + simulate Cmd+V (Ctrl+V on Windows and Linux) |
 
 The other window commands (notices, tray, keeping the webview alive) are listed in [Rust Commands](../features/03-floating-volume-window.md#rust-commands).
 

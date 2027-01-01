@@ -24,7 +24,7 @@ All API calls live in `src/services/`, never in components or stores directly.
 
 ### Provider Rule
 
-A request only goes to the provider the user selected. `resolveProvider` in `src/lib/providerSetup.ts` is the only source of a base URL. Never add a default or fallback provider.
+A request only goes to the provider the user selected. `resolveServer` in `src/lib/providerSetup.ts`, which `resolveProvider` builds on, is the only source of a base URL. Never add a default or fallback provider.
 
 ### Error Messages
 

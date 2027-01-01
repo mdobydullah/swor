@@ -6,7 +6,7 @@ Swor is a desktop voice dictation app. Speak and Swor transcribes your voice, cl
 
 **Languages:** New installs start with English. Users add any language Whisper or the on-device models know or a custom code. See [Multi-Language Support](../features/05-multi-language.md).
 
-**Platforms:** Desktop only. macOS 13 or later is supported and tested on Apple Silicon, Windows 10 and 11 on 64-bit PCs. Linux should build but is untested, see the [release plan](03-build-and-publish.md). `npm run dev` runs the frontend in a browser as a developer tool, without the Tauri features.
+**Platforms:** Desktop only. macOS 13 or later is supported and tested on Apple Silicon. Windows 10 and 11 are supported on 64-bit PCs and tested on Windows 11. Linux should build but is untested, see the [release plan](03-build-and-publish.md). `npm run dev` runs the frontend in a browser as a developer tool, without the Tauri features.
 
 ---
 
@@ -83,9 +83,9 @@ swor/
 │   │       ├── asr.rs            # On-device models and transcription
 │   │       ├── asr_packs.rs      # Catalog of the on-device models
 │   │       ├── http.rs           # HTTP GET and POST proxy (bypasses CORS)
-│   │       ├── login_item.rs     # Whether macOS opens Swor at login
+│   │       ├── login_item.rs     # The login item on macOS and Windows
 │   │       ├── paste.rs          # Paste into the target app
-│   │       ├── permissions.rs    # macOS permissions
+│   │       ├── permissions.rs    # macOS permissions, microphone for the Windows webview
 │   │       ├── window.rs         # Float, focus, tray, keeping the webview alive
 │   │       └── storage.rs        # Saves stores without risking the old file
 │   ├── capabilities/             # Permissions per window

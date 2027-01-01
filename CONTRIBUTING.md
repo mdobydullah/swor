@@ -10,7 +10,7 @@ Follow the [Setup Guide](docs/core/01-setup.md), then start the app:
 npm run tauri dev
 ```
 
-Swor is a desktop app. macOS is the only tested platform, so reports from Windows and Linux are especially useful.
+Swor is a desktop app. macOS on Apple Silicon and Windows 11 are the tested platforms, so reports from Intel Macs, Windows 10 and Linux are especially useful.
 
 ## Making a Change
 

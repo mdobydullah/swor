@@ -40,7 +40,7 @@ This is the same for Record, Notes and quick record. A hint only goes to the tra
 **Cloud and custom:** the terms go into the `prompt` field, separated by commas. Whisper reads 224 tokens of it, a limit OpenAI and Groq document too. Tokens are estimated from the length of the text, on the safe side. That is room for about 40 terms of ten letters or a dozen Bangla ones. The newest come first and the page says how many fit.
 
 - Without terms the field isn't sent.
-- Silent chunks get no hint, because Whisper may repeat it. If a transcript is only the list of terms, it is dropped.
+- Silent chunks get no hint, because Whisper may repeat it. If a transcript is only the list of terms, it is dropped. This applies from three terms on.
 - If a server refuses the field with 400 or 422, the request is sent once more without it. That model gets no hint until the app restarts. The retry after a server error (5xx) goes without it too.
 
 **On-device:** the terms go to Rust in the `x-asr-terms` header (JSON in ASCII) and from there to `Transcription::set_context_phrases`. TinyASR skips phrases that are too short or too long for it.

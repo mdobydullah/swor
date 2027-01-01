@@ -134,26 +134,26 @@ For the buttons see [Export / Import](07-export-import.md). A line below the but
 |---------|---------|-------------|---------|
 | Microphone | Dropdown with a live level | `microphone` | The [microphone](00-recording-and-stt.md#microphone) for every recording. One that is missing stays selected as "Not connected" |
 | Sensitivity | Segmented: Automatic / Low / Medium (default) / High, with the live level and a line at the limit | `sensitivity` | What counts as [silence](00-recording-and-stt.md#sensitivity) |
-| Open at login | Toggle | `launchAtLogin` | On by default. Swor starts with the Mac and waits in the menu bar, see [Open at login](#open-at-login) |
+| Open at login | Toggle | `launchAtLogin` | On by default. Swor starts with the computer and waits in the menu bar, on Windows in the system tray, see [Open at login](#open-at-login) |
 
-**When the window is closed**, Swor always keeps running in the menu bar:
+**When the window is closed**, Swor keeps running in the menu bar on macOS and in the system tray on Windows. On macOS:
 1. Main window becomes invisible and click-through (alpha=0, still on screen). It is **not** hidden via `orderOut`, so WebKit keeps the JS context alive
 2. Dock icon is removed (`NSApplicationActivationPolicyAccessory`)
 3. `NSProcessInfo.beginActivity` prevents App Nap so global shortcuts and recording continue to work
 4. A left click on the menu bar icon, "Show Swor" in its right-click menu or opening Swor again restores the window and Dock icon and ends the background activity
 
-The first time, a notice in the float says "Swor is still running in the menu bar. Quit it from the menu bar icon." (`closeExplained`). During a quick record the float is busy, so the notice waits for the next time. Minimizing hides Swor in the same way, see [Minimize handling](03-floating-volume-window.md#minimize-handling).
+The first time, a notice in the float says "Swor is still running in the menu bar. Quit it from the menu bar icon." (`closeExplained`). On Windows it says "system tray" instead. During a quick record the float is busy, so the notice waits for the next time. On macOS minimizing hides Swor in the same way, see [Minimize handling](03-floating-volume-window.md#minimize-handling).
 
-"Quit Swor" in the menu of the menu bar icon and ⌘Q quit completely. The stores are saved [on the way out](../core/02-architecture.md#saving-files). ⌘Q asks macOS to end the app. It doesn't close the window first, so nothing intercepts it.
+"Quit Swor" in the menu of the menu bar icon and ⌘Q quit completely. The stores are saved [on the way out](../core/02-architecture.md#saving-files). ⌘Q asks macOS to end the app. It doesn't close the window first, so nothing intercepts it. On Windows the tray menu is the only way to quit.
 
-**Implementation:** the `useCloseToMenuBar` hook intercepts `onCloseRequested` and invokes the Rust command `hide_dock_icon`. If the page hasn't loaded yet, nothing intercepts the close and the window is destroyed. `lib.rs` then quits Swor: the hidden float window would otherwise keep it running without a main window. On Windows `hide_dock_icon` hides the window, which takes it off the taskbar, and Swor stays in the system tray. Its page keeps running at full speed because of `additionalBrowserArgs` in `tauri.conf.json`. Minimizing is left alone there. Opening Swor again shows the running one (`tauri-plugin-single-instance`). On Linux, where `hide_dock_icon` does nothing, closing quits.
+**Implementation:** the `useCloseToMenuBar` hook intercepts `onCloseRequested` and invokes the Rust command `hide_dock_icon`. If the page hasn't loaded yet, nothing intercepts the close and the window is destroyed. `lib.rs` then quits Swor: the hidden float window would otherwise keep it running without a main window. On Windows `hide_dock_icon` hides the window, which takes it off the taskbar. Swor stays in the system tray. Its page keeps running at full speed because of `additionalBrowserArgs` in `tauri.conf.json`. Minimizing is left alone there. Opening Swor again shows the running one (`tauri-plugin-single-instance`). On Linux, where `hide_dock_icon` does nothing, closing quits.
 
 #### Open at login
 
 `loginItemService.ts` adds and removes the login item with `tauri-plugin-autostart`. On macOS that is the LaunchAgent `~/Library/LaunchAgents/Swor.plist`, which starts the executable inside the app bundle with `--autostart`. With that argument, `lib.rs` starts Swor hidden. Any other launch shows the window. On Windows the login item is the value `Swor` under `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`. `check_login_item` compares its path with the running program, so a copy started from another place corrects it. Switching Swor off in Windows' own Startup settings counts as off.
 
 - On by default for new installs. macOS shows a "background item added" notification the first time. A saved "off" stays off. Settings saved before the field existed mean off.
-- The first start passes the setting on to macOS (`loginItemSynced`). From then on the setting follows macOS at every start. A login item the user removed or switched off never comes back by itself.
+- The first start passes the setting on to the system (`loginItemSynced`). From then on the setting follows the system at every start. A login item the user removed or switched off never comes back by itself.
 - The toggle shows the real state, read when the section opens and when Swor gets the focus. The plugin only knows whether the file exists. Switching Swor off in System Settings → General → Login Items keeps the file, so the Rust command `check_login_item` also asks macOS (`SMAppService.statusForLegacyURL`).
 - An update that replaces the app in the same place changes nothing. If the app was moved, macOS can't start it at login until Swor was opened once from the new place, which corrects the path.
 - If adding or removing fails, a message below the toggle says so and the setting stays as it was.

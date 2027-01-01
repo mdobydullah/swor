@@ -63,12 +63,12 @@ Includes every setting in `settingsStore` except those in `NOT_EXPORTED` in `src
     { "id": "...", "name": "My Folder", "parentId": null, "sortOrder": 0, ... }
   ],
   "notes": [
-    { "id": "...", "title": "Note Title", "content": "markdown content...", "folderId": "...", ... }
+    { "id": "...", "title": "Note Title", "content": "note text...", "folderId": "...", ... }
   ]
 }
 ```
 
-Note content is stored as plain text (supports markdown). Folder hierarchy is preserved via `parentId`.
+Note content is stored as plain text. Markdown is not rendered. Folder hierarchy is preserved via `parentId`.
 
 ### History (`swor-history-YYYY-MM-DD.json` or `.md`)
 
@@ -111,7 +111,7 @@ JSON has every stored field. Markdown is for reading: a heading with the date, t
 
 1. Open native file dialog (`.json` filter)
 2. Validate `_type: "swor-settings"` and `_version: 1`
-3. Bring files from older versions to the current shape (`migrateSettings`): one model per feature, endpoints without `/v1`, the previous cleanup prompt
+3. Bring files from older versions to the current shape (`migrateSettings`): one model per feature, endpoints without `/v1`, the previous cleanup prompt, retired Groq models and the old name of the Enter key
 4. Check each setting against its Zod schema (`parseSettings`). Unknown settings are ignored. An invalid value is dropped and the current one stays. Settings missing from the file stay as they are
    - `languages`: entries with an invalid or repeated code are dropped. If the file has no usable list (such as an older export), the current list stays and the file's default language is added to it
    - `tones`: entries without a usable id or name are dropped, long texts are cut, repeated names get a number and missing built-in tones are added. The id `none` and the name "No tone" are reserved
@@ -119,6 +119,7 @@ JSON has every stored field. Markdown is for reading: a heading with the date, t
    - `dictionaryTerms` and `dictionaryReplacements`: unusable and repeated entries are dropped. The lists replace the current ones and may be empty
    - `cancelShortcut`: removed if it would be the same as the dictation shortcut. The result says so
    - `historyLimit`: not applied if it would remove stored transcripts. The result says so
+   - `launchAtLogin`: applied through the system login item. If that fails, the result says so
    - A `defaultToneMode` that isn't in the list is kept. Preferences and the tone menu name the tone used instead
 5. Apply the rest in a single `useSettingsStore.setState()`
 6. Sync theme to `next-themes` (it manages its own state outside Zustand)

@@ -237,7 +237,7 @@ The microphone prompt can stay open for a while. Each start has an `AbortControl
 | Network error | "Couldn't reach Groq. Check your internet connection." For a custom endpoint: check that it's running and its URL |
 | No answer in time | "Groq didn't respond in time. Try again in a few minutes." For a custom endpoint: "Your custom endpoint didn't respond in time. Check that it's running properly, then try again." |
 | Chosen microphone not connected | The system default is used, with a [warning](#microphone) |
-| Mic permission denied | "Microphone access denied. On macOS open System Settings → Privacy & Security → Microphone and allow this app." |
+| Mic permission denied | "Microphone access denied. On macOS open System Settings → Privacy & Security → Microphone and allow this app." On Windows: "Microphone access denied. On Windows open Settings → Privacy & security → Microphone and let desktop apps use your microphone." |
 
 ### Timeout and retry
 

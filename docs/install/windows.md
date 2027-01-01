@@ -16,7 +16,7 @@ Installing, permissions, updating and uninstalling. For macOS see [Swor on macOS
 
 ## Permissions
 
-Windows asks for the microphone at your first recording. Pasting needs no permission.
+Windows does not ask for the microphone. If a recording fails, open **Settings → Privacy & security → Microphone** in Windows and let desktop apps use your microphone. Pasting needs no permission.
 
 Swor can't paste into an app that runs as administrator: the text then stays on the clipboard.
 

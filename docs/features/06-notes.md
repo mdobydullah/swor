@@ -115,7 +115,7 @@ Because `dragDropEnabled: true` in `tauri.conf.json` intercepts all HTML5 drag e
 
 **Implementation** (in `NotesPage.tsx`):
 
-- `onMouseDown` on the grip handle (`⠿`) starts tracking
+- `onMouseDown` on the grip handle (a `GripVertical` icon shown on hover) starts tracking
 - Global `mousemove` on `globalThis` updates a hit-test against registered row `getBoundingClientRect()` values
 - A 4px dead zone prevents accidental drags from clicks
 - `onMouseUp` executes the drop
@@ -134,10 +134,10 @@ Dropping a folder into its own descendant is blocked (`isDescendant` check).
 
 ## Note Editor
 
-- **Title**: single-line input, auto-focuses on note creation
-- **Content**: `<textarea>` that grows with content
+- **Title**: single-line input
+- **Content**: `<textarea>` that fills the editor and scrolls when the text is longer
 - **Auto-save**: 400 ms after the last change to the title or text, both together. At once when a field loses the focus, another note opens or voice input arrives
-- **Last edited** timestamp shown in the header
+- **Edited** date and time shown under the title
 - **Bottom bar**: active engine (hidden in narrow windows), then a compact row with LanguageSelector, ToneSelector, ActionSelector and mic button (same components as Recording page)
 
 ---
@@ -174,4 +174,4 @@ Route: `/notes`
 
 Added to `AppLayout.tsx` nav bar between Record and History with a `FileText` icon.
 
-The page is wrapped in the standard `StoreHydration` gate, which waits for `notesStore` to finish hydrating before rendering.
+The app is wrapped in the `StoreHydration` gate, which waits for the settings, recording and notes stores to finish hydrating before rendering.

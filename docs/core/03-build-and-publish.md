@@ -2,7 +2,7 @@
 
 **Release plan:** 1.0.0 is the macOS release, for Apple Silicon. 1.1.0 adds Windows. Linux is planned for later. Until then it can only be built from source and is untested.
 
-Releases are made by hand, on an Apple Silicon Mac and on a Windows PC, and published on GitHub Releases. The Mac app is ad-hoc signed and not notarized, because there is no Apple Developer membership behind it. The Windows installers are not signed.
+Releases are made by hand on an Apple Silicon Mac and on a Windows PC. They are published on GitHub Releases. The Mac app is ad-hoc signed and not notarized, because there is no Apple Developer membership behind it. The Windows installers are not signed.
 
 ---
 
@@ -80,7 +80,7 @@ Download the DMG **with a browser** on a clean account or another Mac. Only then
 
 ## Release for Windows
 
-On a 64-bit Windows PC with the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/#windows). Set the version as for macOS, or check out the commit that did.
+On a 64-bit Windows PC with the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/#windows). Set the version as for macOS or check out the commit that did.
 
 ### 1. Build
 

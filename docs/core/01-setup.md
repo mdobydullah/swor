@@ -110,10 +110,10 @@ cd src-tauri && SWOR_ASR_MODELS_DIR=<dir> SWOR_ASR_PCM=<file.f32> SWOR_ASR_LANG=
 > Run `rustup update stable` and try again.
 
 **`port 1420 already in use`**
-> Another dev server is running. Find it with `lsof -i :1420` and stop it.
+> Another dev server is running. Find it with `lsof -i :1420` on macOS or `netstat -ano | findstr :1420` on Windows and stop it.
 
 **Text is copied but not pasted**
-> The app that started Swor lacks the paste permission. See the section on macOS permissions above.
+> On macOS the app that started Swor lacks the paste permission. See the section on macOS permissions above. On Windows the target app may run as administrator, which Swor can't paste into.
 
 **Starting with a clean state**
 > Quit Swor and move the app data folder away. It holds your settings, API keys, history, notes and downloaded models.

@@ -29,7 +29,7 @@ The floating volume window is a small always-on-top pill that appears during qui
     - Self  -> hideVolumeFloat() + insert text directly into the focused field
                (native value setter + input event; no clipboard, no Cmd+V)
     - External -> copyAndPaste(): clipboard.writeText() then hide_and_paste()
-               (hide float + restore focus + Cmd+V). With "Keep transcription in
+               (hide float + restore focus + Cmd+V, on Windows Ctrl+V). With "Keep transcription in
                clipboard" off, it puts the text that was copied before back 1s later
 13. Save to history (if auto-save enabled)
 14. endSession(): show the notice or return the float to idle/hidden; then
@@ -115,7 +115,7 @@ would end the recording early.
 An optional second shortcut that throws the running recording away, like the float's ×. Swor takes
 the key when a recording starts and gives it back when it ends, so Escape works as usual in other
 apps the rest of the time. It is also tried once when it is chosen, to say right away if the system
-refuses it. macOS reports exact combinations only: while ⌥D is held, Escape arrives as ⌥Escape. So
+refuses it. The system reports exact combinations only: while ⌥D is held, Escape arrives as ⌥Escape. So
 both are registered. Once the recording has stopped and is being transcribed, it can't be cancelled.
 
 ### Paste target: self vs external ("paste at origin")
@@ -133,7 +133,7 @@ Text lands wherever the cursor was when recording started (`choose_paste_target`
 - **Swor's field:** JS inserts directly into `document.activeElement` (works with
   controlled React inputs like the notes editor). Without a usable field, the text goes
   to the clipboard and the notice says so.
-- **Another app:** clipboard → restore focus if it was lost → Cmd+V (Rust).
+- **Another app:** clipboard → restore focus if it was lost → Cmd+V, on Windows Ctrl+V (Rust).
 
 `save_focus` returns a boolean (`isSelf`) so the JS layer can branch. The
 self path only touches the clipboard when there is no field to insert into.
@@ -166,14 +166,14 @@ Defined in `src-tauri/tauri.conf.json`:
 ```
 
 - `acceptFirstMouse`: the buttons react to the first click even though the float isn't the key window
-- Never takes the keyboard or activates Swor when clicked or dragged (macOS, see below)
+- Never takes the keyboard or activates Swor when clicked or dragged (macOS and Windows, see below)
 - Position saved to `float-position.json` in app data whenever the float is hidden and restored on app restart; defaults to bottom-right
 - `macOSPrivateApi: true` required for transparent background
 
-### Clicks don't activate Swor (macOS)
+### Clicks don't activate Swor
 
 Clicking an ordinary window activates its app, so the text field the user wants to
-dictate into would lose the keyboard. `keep_float_from_activating()` (called at setup)
+dictate into would lose the keyboard. On macOS `keep_float_from_activating()` (called at setup)
 prevents that with `-[NSWindow _setPreventsActivation:]` and `set_focusable(false)`.
 
 - This is the effect of a non-activating `NSPanel`, without the panel. Tao only creates
@@ -185,7 +185,8 @@ prevents that with `-[NSWindow _setPreventsActivation:]` and `set_focusable(fals
   rules above send the text back to the last other app.
 - Debug builds print the float's window properties at startup and every paste target
   decision to stderr, prefixed `[focus]`.
-- **Windows:** the float is created with `focus: false` and `focusable: false` (`lib.rs`) and
+- **Windows:** the float is created with `focus: false` and `focusable: false`
+  (`keep_float_from_activating` in `window.rs`, called from `lib.rs` before the windows exist) and
   shown and hidden with `SetWindowPos` and `SWP_NOACTIVATE` (`set_float_visible`). Tauri's own
   `show()` would activate it. A tracker remembers the last foreground window of another app.
   `save_focus` stores the target window and `hide_and_paste` brings it back before Ctrl+V.
@@ -282,20 +283,20 @@ The names and payload types live in `services/floatWindowService.ts` (`FloatEven
 
 | Command | Purpose |
 |---------|---------|
-| `save_focus(from_float, in_text_field) -> bool` | Chooses the paste target. Returns `true` for Swor's own field; else stores the app's PID and returns `false` |
-| `keep_float_from_activating(app)` | Called once at setup, macOS only: clicks on the float leave the active app alone |
-| `start_frontmost_tracker()` | Spawns a background thread that records the last non-Swor frontmost app PID every 250ms (`LAST_EXTERNAL_PID`); called once at setup |
-| `begin_recording_activity()` | Holds a latency-critical `NSActivity` so background timers (volume, silence, chunk rotation) are not throttled/coalesced during a recording session |
+| `save_focus(from_float, in_text_field) -> bool` | Chooses the paste target. Returns `true` for Swor's own field. Otherwise stores the target (the app's PID on macOS, the window on Windows) and returns `false` |
+| `keep_float_from_activating` | Clicks on the float leave the active app alone. macOS: called once at setup with the app. Windows: called with the config before the windows are created and turns off `focus` and `focusable` for the float |
+| `start_frontmost_tracker()` | Spawns a background thread that records the last non-Swor frontmost app PID every 250ms (`LAST_EXTERNAL_PID`), on Windows the last foreground window of another app (`LAST_EXTERNAL_WINDOW`); called once at setup |
+| `begin_recording_activity()` | Holds a latency-critical `NSActivity` so background timers (volume, silence, chunk rotation) are not throttled/coalesced during a recording session. Does nothing outside macOS |
 | `end_recording_activity()` | Releases the recording activity |
-| `enter_recording_keepalive(app)` | Makes the main window an invisible (`alpha=0`), click-through, floating-level overlay so WebKit cannot suspend the page while recording in the background |
+| `enter_recording_keepalive(app)` | Makes the main window an invisible (`alpha=0`), click-through, floating-level overlay so WebKit cannot suspend the page while recording in the background. Does nothing outside macOS |
 | `exit_recording_keepalive(app)` | Restores the main window (stays invisible if hidden to tray) |
 | `show_float_window(app)` | Sets NSWindow to clear background, shows + positions window. On macOS uses `orderFrontRegardless`, so it never takes keyboard focus |
 | `hide_float_window(app)` | Restores the normal size, saves the position, hides the window, emits `float-hidden`. Does nothing if already hidden |
 | `expand_float_window(app, width, height)` | Grows the float for a notice (logical px) and remembers its place |
 | `collapse_float_window(app)` | Undoes `expand_float_window` |
-| `hide_dock_icon(app)` | Sets window `alpha=0` + click-through (kept **on-screen**, not off-screen) + restores a minimized window, which nobody sees because it is invisible by then + removes Dock icon + begins NSProcessInfo activity to prevent App Nap |
+| `hide_dock_icon(app)` | Sets window `alpha=0` + click-through (kept **on-screen**, not off-screen) + restores a minimized window, which nobody sees because it is invisible by then + removes Dock icon + begins NSProcessInfo activity to prevent App Nap. On Windows it hides the window, which takes it off the taskbar |
 | `show_main_window(app)` | Brings the main window to the front, leaving tray-hidden mode if needed. A window kept invisible for a recording stays invisible |
-| `show_dock_icon(app)` | Restores window alpha + mouse events + Dock icon + ends background activity. The position only if the window was hidden to the tray. Also used for a click on the Dock icon |
+| `show_dock_icon(app)` | Restores window alpha + mouse events + Dock icon + ends background activity. The position only if the window was hidden to the tray. Also used for a click on the Dock icon. On Windows it shows the window again |
 
 **Statics:**
 - `PREV_APP_PID: AtomicI32`: saved PID of the paste target (`pub(crate)` for paste.rs)
@@ -304,16 +305,18 @@ The names and payload types live in `services/floatWindowService.ts` (`FloatEven
 - `POSITIONED: AtomicBool`: tracks if default float position has been set (drag persists)
 - `BG_ACTIVITY_TOKEN / REC_ACTIVITY_TOKEN: AtomicUsize`: NSProcessInfo activity tokens (tray background / recording session)
 
+The two PIDs and the activity tokens exist on macOS only. On Windows `PREV_WINDOW` and `LAST_EXTERNAL_WINDOW` (`AtomicIsize`) take the place of the PIDs, because Windows brings windows to the front, not apps.
+
 ### `commands/paste.rs`
 
 `hide_and_paste(app)` is reached only for **external** paste targets:
 1. Hides the float window
-2. Activates the saved PID's app, unless it is already frontmost. Fails if there is none or it was closed
-3. Waits 500ms, then up to 1s more until that app is frontmost. Fails if it isn't, rather than typing into another app
-4. Simulates Cmd+V via `osascript` (more reliable than enigo on macOS)
+2. Brings the saved target back to the front, unless it already is: the app by PID on macOS, the window on Windows. Fails if there is none or it was closed
+3. Waits 500ms, then up to 1s more until that target is frontmost. Fails if it isn't, rather than typing into another app
+4. Sends the paste keystroke: Cmd+V via `osascript` on macOS (more reliable than enigo there), Ctrl+V via enigo elsewhere
 5. Fails with a user-facing reason if macOS refused the keystroke (Accessibility or Automation permission)
 
-On non-macOS: uses enigo for Ctrl+V simulation. The self-target case does **not**
+On Linux steps 2 and 3 are skipped. The self-target case does **not**
 call this: JS inserts text directly into the focused field instead.
 
 ---
@@ -445,7 +448,7 @@ dialog was dismissed. The dialog and the notice about a failed paste point there
 - **No React in float window**: lightweight, fast to show, no framework overhead
 - **osascript over enigo** for Cmd+V: enigo had reliability issues on macOS
 - **Atomic hide_and_paste**: combining hide + focus restore + paste in one Rust command avoids timing issues
-- **Paste at origin**: text lands where the cursor was at record start; self target inserts via JS, external target via Cmd+V
+- **Paste at origin**: text lands where the cursor was at record start; self target inserts via JS, external target via Cmd+V (Ctrl+V on Windows)
 - **Invisible floating keepalive overlay**: the only reliable way to stop WebKit suspending the backgrounded page during recording
 - **Session-long latency-critical activity**: prevents App Nap throttling in every window state, not just tray-hidden
 - **Processing state in float**: user sees visual feedback while STT/cleanup runs
