@@ -64,16 +64,12 @@ npm run tauri signer generate -- -w ~/.tauri/swor.key --ci -p ""
 Before a release build, tell Tauri where the key is. Set the empty password too. Without it the build stops to ask for one:
 
 ```bash
-# macOS and Linux
+# macOS, Linux and Git Bash on Windows
 export TAURI_SIGNING_PRIVATE_KEY="$HOME/.tauri/swor.key"
 export TAURI_SIGNING_PRIVATE_KEY_PASSWORD=""
 ```
 
-```powershell
-# Windows
-$env:TAURI_SIGNING_PRIVATE_KEY = "$HOME\.tauri\swor.key"
-$env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD = ""
-```
+On Windows, run these and the build in **Git Bash**, not in PowerShell or the Command Prompt. Both of those delete a variable that is set to nothing, so the password is missing again. The build then makes the installers and waits for a password without saying so: it never ends and writes no `.sig` files.
 
 ### Update files
 
