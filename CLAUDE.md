@@ -153,6 +153,10 @@ Detailed docs in `docs/`:
 - [02-architecture.md](docs/core/02-architecture.md): Pipelines, services, stores
 - [03-build-and-publish.md](docs/core/03-build-and-publish.md): Build, release, signing
 
+**Install:**
+- [macos.md](docs/install/macos.md): Install, permissions, update, uninstall on macOS
+- [windows.md](docs/install/windows.md): The same for Windows
+
 **Features:**
 - [00-recording-and-stt.md](docs/features/00-recording-and-stt.md): Audio, chunking, STT providers
 - [01-ai-text-cleanup.md](docs/features/01-ai-text-cleanup.md): LLM cleanup, tones, system prompt

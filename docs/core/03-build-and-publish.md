@@ -14,12 +14,12 @@ The version is in five files. Keep them the same:
 
 | File | How |
 |------|-----|
-| `package.json`, `package-lock.json` | `npm version 1.0.0 --no-git-tag-version` |
+| `package.json`, `package-lock.json` | `npm version 1.1.0 --no-git-tag-version` |
 | `src-tauri/tauri.conf.json` | By hand |
 | `src-tauri/Cargo.toml` | By hand |
 | `src-tauri/Cargo.lock` | `cd src-tauri && cargo check` |
 
-Settings → About shows the version from `tauri.conf.json`. Set the date in `CHANGELOG.md` too. Commit as `chore: bump version to 1.0.0`.
+Settings → About shows the version from `tauri.conf.json`. Set the date in `CHANGELOG.md` too. Commit as `chore: bump version to 1.1.0`.
 
 ### 2. Build
 
@@ -29,7 +29,7 @@ npm ci && npm run tauri build
 
 | Output in `src-tauri/target/release/bundle/` | |
 |---|---|
-| `dmg/Swor_1.0.0_aarch64.dmg` | The file to publish |
+| `dmg/Swor_1.1.0_aarch64.dmg` | The file to publish |
 | `macos/Swor.app` | The same app |
 
 Creating the DMG drives Finder to lay out its window. It needs a logged-in desktop session and macOS may ask to let the terminal control Finder. Without one, `npm run tauri build -- --bundles app` builds the app only.
@@ -40,7 +40,7 @@ Creating the DMG drives Finder to lay out its window. It needs a logged-in deskt
 cd src-tauri/target/release/bundle
 codesign --verify --deep --strict --verbose=2 macos/Swor.app
 codesign -dv --entitlements - macos/Swor.app
-shasum -a 256 dmg/Swor_1.0.0_aarch64.dmg
+shasum -a 256 dmg/Swor_1.1.0_aarch64.dmg
 ```
 
 The second command has to show:
@@ -57,11 +57,11 @@ Without the last two, macOS refuses the microphone and pasting without asking.
 ### 4. Publish
 
 ```bash
-git tag v1.0.0
-git push origin v1.0.0
-gh release create v1.0.0 \
-  src-tauri/target/release/bundle/dmg/Swor_1.0.0_aarch64.dmg \
-  --title "Swor 1.0.0" --notes-file <notes.md>
+git tag v1.1.0
+git push origin v1.1.0
+gh release create v1.1.0 \
+  src-tauri/target/release/bundle/dmg/Swor_1.1.0_aarch64.dmg \
+  --title "Swor 1.1.0" --notes-file <notes.md>
 ```
 
 Put the changelog entry, the requirements, the `xattr` command from the [README](../../README.md#macos) and the SHA-256 in the notes.
@@ -123,7 +123,7 @@ Download the installer **with a browser**, so that Windows marks it as downloade
 
 `"signingIdentity": "-"` in `tauri.conf.json` makes Tauri sign the bundle without a certificate. Without that line it wouldn't sign the bundle at all and `Entitlements.plist` and the hardened runtime wouldn't apply.
 
-macOS ties permissions to the signature. An ad-hoc signature is different for every build, so users have to [allow pasting again](../../README.md#after-an-update-or-a-rebuild) after every update. Mention it in the release notes.
+macOS ties permissions to the signature. An ad-hoc signature is different for every build, so users have to [allow pasting again](../install/macos.md#after-an-update-or-a-rebuild) after every update. Mention it in the release notes.
 
 ---
 
