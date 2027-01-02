@@ -71,6 +71,11 @@ export async function unregisterShortcut(shortcut: string): Promise<void> {
 /** Slow apps read the clipboard some time after the keystroke. */
 const CLIPBOARD_RESTORE_DELAY_MS = 1_000;
 
+/** Wait until the app has read what was pasted, so that the clipboard may change. */
+export function waitForPaste(): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, CLIPBOARD_RESTORE_DELAY_MS));
+}
+
 /** "copied" means the text is on the clipboard but the paste failed, for `reason`. */
 export type PasteOutcome = { result: "pasted" } | { result: "copied"; reason: string };
 
@@ -81,7 +86,7 @@ export async function copyText(text: string): Promise<void> {
 }
 
 /** Null when there is no text on the clipboard or it can't be read. */
-async function readClipboardText(): Promise<string | null> {
+export async function readClipboardText(): Promise<string | null> {
   try {
     const { readText } = await import("@tauri-apps/plugin-clipboard-manager");
     return (await readText()) || null;
@@ -90,9 +95,12 @@ async function readClipboardText(): Promise<string | null> {
   }
 }
 
-/** Put back what the user had copied, unless they copied something else in the meantime. */
-async function restoreClipboard(previous: string, pasted: string): Promise<void> {
-  await new Promise<void>((resolve) => setTimeout(resolve, CLIPBOARD_RESTORE_DELAY_MS));
+/**
+ * Replace the pasted text on the clipboard, usually with what the user had copied. Does nothing if
+ * they copied something else in the meantime.
+ */
+export async function restoreClipboard(previous: string, pasted: string): Promise<void> {
+  await waitForPaste();
   if ((await readClipboardText()) !== pasted) return;
   // On failure the dictated text stays, which loses nothing more
   await copyText(previous).catch(() => {});
@@ -118,4 +126,15 @@ export async function copyAndPaste(text: string, keepInClipboard: boolean): Prom
   }
   if (previous !== null) await restoreClipboard(previous, text);
   return { result: "pasted" };
+}
+
+/**
+ * Paste text during a recording, if the app chosen when it started is in front. Resolves to false
+ * if it isn't, without touching the clipboard. Otherwise the text stays on the clipboard: read it
+ * before and use `restoreClipboard` once at the end. Await `waitForPaste` before the next piece, or
+ * that one replaces this one before a slow app has read it. Rejects if the paste failed.
+ */
+export async function pasteIfFrontmost(text: string): Promise<boolean> {
+  if (!isInTauri()) return false;
+  return invoke<boolean>("paste_if_frontmost", { text });
 }

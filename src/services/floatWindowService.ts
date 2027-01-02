@@ -32,6 +32,8 @@ export interface FloatConfig {
 /** Events sent to the float. */
 export interface FloatEvents {
   "recording-status": { status: FloatStatus };
+  /** Whether dictated text couldn't be pasted yet. Ends by itself with the recording. */
+  "text-waiting": { isWaiting: boolean };
   "volume-level": { level: number; elapsed: number };
   "float-config": FloatConfig;
   "float-notice": FloatNotice;

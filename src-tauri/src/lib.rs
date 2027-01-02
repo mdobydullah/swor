@@ -123,6 +123,7 @@ pub fn run() {
             commands::login_item::check_login_item,
             commands::storage::save_store,
             commands::paste::hide_and_paste,
+            commands::paste::paste_if_frontmost,
             commands::window::save_focus,
             commands::window::show_float_window,
             commands::window::hide_float_window,

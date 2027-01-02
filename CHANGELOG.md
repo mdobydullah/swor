@@ -2,6 +2,18 @@
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follow [Semantic Versioning](https://semver.org).
 
+## [Unreleased]
+
+### Added
+
+- **Paste while you speak** under **Settings → Preferences**: shortcut recordings paste the text each time you pause instead of once at the end. Off by default
+- **Run AI actions on each piece** cleans up every piece before it is pasted
+- The floating widget shows a dot while text waits to be pasted, such as when another app is in front
+
+### Fixed
+
+- Text from a cancelled recording could end up in the next one
+
 ## [1.2.0] - 2027-01-01
 
 ### Added

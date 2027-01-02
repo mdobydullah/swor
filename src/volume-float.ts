@@ -33,6 +33,7 @@ const keysEl = byId("keys");
 const hintVerb = byId("hint-verb");
 const hintText = byId("hint-text");
 const stopButton = byId("stop-btn");
+const waitingMark = byId("waiting");
 const noticeEl = byId("notice");
 const noticeText = byId("notice-text");
 
@@ -64,7 +65,14 @@ function showElapsed(elapsed: number) {
   timerEl.textContent = `${Math.floor(elapsed / 60)}:${(elapsed % 60).toString().padStart(2, "0")}`;
 }
 
+/** The mark lets the mouse through to the pill, so the pill has its tooltip. */
+function showWaiting(isWaiting: boolean) {
+  waitingMark.hidden = !isWaiting;
+  pill.title = isWaiting ? (waitingMark.getAttribute("aria-label") ?? "") : "";
+}
+
 function setStatus(next: FloatStatus) {
+  if (next !== "recording" && next !== "paused") showWaiting(false);
   if (next === "recording" && status !== "paused") {
     wave.reset();
     showElapsed(0);
@@ -233,6 +241,7 @@ await Promise.all([
     setStatus(payload.status);
     if (noticeOpen) void returnToPill();
   }),
+  on("text-waiting", ({ isWaiting }) => showWaiting(isWaiting)),
   on("float-config", applyConfig),
   on("float-notice", (notice) => void showNotice(notice)),
   // From Rust, once the window is hidden and back at its normal size

@@ -19,7 +19,15 @@ import {
 } from "../services/floatWindowService";
 import { cleanText, resolveIntelligence } from "../services/llmService";
 import { describeMissingMicrophone } from "../services/microphoneService";
-import { type PasteOutcome, copyAndPaste, copyText } from "../services/shortcutService";
+import {
+  type PasteOutcome,
+  copyAndPaste,
+  copyText,
+  pasteIfFrontmost,
+  readClipboardText,
+  restoreClipboard,
+  waitForPaste,
+} from "../services/shortcutService";
 import { type Cue, playCue } from "../services/soundService";
 import { saveTranscript } from "../services/storageService";
 import { checkBackgroundSTTReady, getSTTConfig, transcribeChunk } from "../services/sttService";
@@ -42,6 +50,32 @@ interface SessionOutcome {
 export interface Hold {
   /** Whether the keys were let go. */
   isReleased: () => boolean;
+}
+
+/** What a session that pastes while the user speaks has done so far. */
+interface LivePaste {
+  /** Whether AI actions run on each piece. */
+  runsActions: boolean;
+  /** How much of the raw text was taken to make `text`. */
+  takenLength: number;
+  /** The text to deliver so far: the pieces, after their actions, with a space between them. */
+  text: string;
+  /** How much of `text` was pasted. The rest starts with the space that separates it. */
+  pastedLength: number;
+  /** One piece at a time, in order. */
+  queue: Promise<void>;
+  /** Settles once the latest paste is over. Unlike `queue` it never waits for an action. */
+  pasting: Promise<void>;
+  /** Whether the float shows that text is waiting to be pasted. */
+  isWaiting: boolean;
+  /** The first action that failed, for the end. */
+  cleanupFailure: string | null;
+  /** Set when a paste failed. The rest of the text then waits for the end. */
+  hasFailed: boolean;
+  /** What Swor last put on the clipboard. Null while it hasn't used it. */
+  copied: string | null;
+  /** What the user had copied before. Null if there was no text or it needn't be put back. */
+  previous: string | null;
 }
 
 /**
@@ -128,6 +162,14 @@ function pasteKeys(): string {
   return badges.join(badges[0] === "⌘" ? "" : "+");
 }
 
+/** Why the text is on the clipboard. `isRest` when the part before it was pasted. */
+function describeUnpasted(reason: string, isRest: boolean): string {
+  const what = isRest
+    ? "Couldn't paste the rest of the text. It is on your clipboard"
+    : "Couldn't paste. The text is on your clipboard";
+  return `${what}: press ${pasteKeys()} to paste it. ${reason}`;
+}
+
 /** Whether the user can type into this element. */
 function isTextField(el: HTMLElement | null): boolean {
   if (el instanceof HTMLTextAreaElement) return !el.readOnly && !el.disabled;
@@ -210,6 +252,8 @@ export function useQuickRecord() {
   const selfTargetRef = useRef(false);
   // The editable element focused at record start (paste-at-origin target).
   const focusedElRef = useRef<HTMLElement | null>(null);
+  // Null unless this session pastes while the user speaks.
+  const livePasteRef = useRef<LivePaste | null>(null);
 
   const statusRef = useRef(status);
   statusRef.current = status;
@@ -239,6 +283,8 @@ export function useQuickRecord() {
     const sendState = () => {
       void sendFloatConfig();
       void sendToFloat("recording-status", { status: statusRef.current });
+      const isWaiting = sessionActiveRef.current && livePasteRef.current?.isWaiting === true;
+      void sendToFloat("text-waiting", { isWaiting });
     };
     return onFloatRequest("float-ready", sendState, sendState);
   }, []);
@@ -275,15 +321,104 @@ export function useQuickRecord() {
     chunk: audioRecorderSvc.AudioChunk,
     config: STTConfig
   ): Promise<void> {
+    const sessionTexts = completedTextsRef.current;
     let text = "";
+    let failure: string | null = null;
     try {
       text = await transcribeChunk(chunk, config);
     } catch (err) {
       // Contributes no text: the failure is reported when the session ends
-      failureRef.current ??= errorMessage(err);
+      failure = errorMessage(err);
     }
-    completedTextsRef.current.set(chunk.index, text);
+    // Its session was cancelled and another one has started
+    if (completedTextsRef.current !== sessionTexts) return;
+    failureRef.current ??= failure;
+    sessionTexts.set(chunk.index, text);
     tryFlushInOrder();
+
+    const live = livePasteRef.current;
+    // A step that throws must not stop the ones after it or the delivery at the end
+    if (live) live.queue = live.queue.then(() => pasteLive(live)).catch(() => {});
+  }
+
+  /** Once its recording is over, the rest is delivered by finishDictation() or thrown away. */
+  function isRecordingLive(live: LivePaste): boolean {
+    return sessionActiveRef.current && livePasteRef.current === live;
+  }
+
+  /**
+   * Paste what was transcribed since the last paste, while the recording goes on. What can't be
+   * pasted now is tried again with the next chunk and when the recording ends.
+   */
+  async function pasteLive(live: LivePaste): Promise<void> {
+    if (!isRecordingLive(live)) return;
+    await takeText(live);
+    if (!isRecordingLive(live)) return;
+    // A paste that throws leaves its text for the end and must not stop the ones after it
+    live.pasting = pasteReadyText(live).catch(() => {});
+    await live.pasting;
+  }
+
+  /** Move the raw text that wasn't taken yet to `live.text`, through the actions if they run. */
+  async function takeText(live: LivePaste): Promise<void> {
+    const rawText = rawTextRef.current;
+    const piece = rawText.slice(live.takenLength).trim();
+    live.takenLength = rawText.length;
+    if (!piece) return;
+
+    let text = piece;
+    if (live.runsActions) {
+      const onError = (err: unknown) => {
+        live.cleanupFailure ??= errorMessage(err);
+      };
+      try {
+        const settings = useSettingsStore.getState();
+        const { language, toneMode } = useRecordingStore.getState();
+        const tone = getToneInUse(toneMode, settings.tones);
+        text = (await runEnabledActions(piece, tone, language, settings, onError)).trim();
+      } catch (err) {
+        // The piece is taken, so it has to arrive as it is
+        onError(err);
+      }
+    }
+    if (text) live.text = live.text ? `${live.text} ${text}` : text;
+  }
+
+  async function pasteReadyText(live: LivePaste): Promise<void> {
+    const { length } = live.text;
+    const text = live.text.slice(live.pastedLength);
+    if (!text || live.hasFailed) return;
+
+    if (selfTargetRef.current) {
+      if (insertTextIntoFocusedEl(focusedElRef.current, text)) live.pastedLength = length;
+      showWaiting(live);
+      return;
+    }
+
+    // Only before the first paste: later the clipboard holds the piece before this one
+    if (live.copied === null && !useSettingsStore.getState().keepInClipboard) {
+      live.previous = await readClipboardText();
+      if (!isRecordingLive(live)) return;
+    }
+    let isPasted = false;
+    try {
+      isPasted = await pasteIfFrontmost(text);
+      if (isPasted) live.pastedLength = length;
+    } catch {
+      // The last paste will most likely fail too and say why
+      live.hasFailed = true;
+    }
+    if (isPasted || live.hasFailed) live.copied = text;
+    showWaiting(live);
+    if (isPasted) await waitForPaste();
+  }
+
+  /** Tell the float whether text is left after trying to paste it. */
+  function showWaiting(live: LivePaste): void {
+    const isWaiting = live.text.length > live.pastedLength;
+    if (isWaiting === live.isWaiting || !isRecordingLive(live)) return;
+    live.isWaiting = isWaiting;
+    void sendToFloat("text-waiting", { isWaiting });
   }
 
   /** The only way a session ends, so nothing acquired by start() can stay behind. */
@@ -337,8 +472,43 @@ export function useQuickRecord() {
     }
     const outcome = await pasteText(text + TEXT_ENDINGS[textEnding], keepInClipboard);
     if (outcome.result === "pasted") return { result: "pasted", message: null };
-    const message = `Couldn't paste. The text is on your clipboard: press ${pasteKeys()} to paste it. ${outcome.reason}`;
-    return { result: "copied", message };
+    return { result: "copied", message: describeUnpasted(outcome.reason, false) };
+  }
+
+  /** Paste what wasn't pasted while the user spoke. Rejects if it ended up nowhere. */
+  async function deliverRest(
+    live: LivePaste,
+    { textEnding, keepInClipboard }: Settings
+  ): Promise<{ result: PasteOutcome["result"]; message: string | null }> {
+    const ending = TEXT_ENDINGS[textEnding];
+    const rest = live.text.slice(live.pastedLength);
+    const text = rest + ending;
+    let message: string | null = null;
+
+    if (text) {
+      // Once live pastes have used the clipboard, it is put in order below
+      const outcome = await pasteText(text, keepInClipboard || live.copied !== null);
+      if (outcome.result === "copied") {
+        if (rest) {
+          const isRest = live.pastedLength > 0;
+          return { result: "copied", message: describeUnpasted(outcome.reason, isRest) };
+        }
+        const what = textEnding === "newline" ? "new line" : "space";
+        message = `The text was pasted, but not the ${what} after it. ${outcome.reason}`;
+        live.copied = text;
+      } else if (live.copied !== null) {
+        live.copied = text;
+      }
+    } else {
+      await hideVolumeFloat();
+    }
+
+    if (live.copied !== null) {
+      // Without text to put back, all of the dictated text stays instead of its last piece
+      const final = live.previous ?? live.text + ending;
+      if (final !== live.copied) await restoreClipboard(final, live.copied);
+    }
+    return { result: "pasted", message };
   }
 
   /** Clean up, deliver and save what was transcribed. */
@@ -346,6 +516,7 @@ export function useQuickRecord() {
     const rawText = rawTextRef.current;
     const failure = failureRef.current;
     const missingMic = missingMicRef.current;
+    const live = livePasteRef.current;
 
     if (!rawText.trim()) {
       if (failure !== null) {
@@ -367,24 +538,35 @@ export function useQuickRecord() {
       messages.push(`Part of the recording couldn't be transcribed: ${failure}`);
     }
 
-    const cleanupFailures: string[] = [];
-    const finalText = await runEnabledActions(rawText, tone, lang, settings, (err) => {
-      cleanupFailures.push(errorMessage(err));
-    });
-    if (cleanupFailures.length > 0) {
-      messages.push(`AI cleanup didn't finish, so the text may be unedited: ${cleanupFailures[0]}`);
+    let finalText: string;
+    let cleanupFailure: string | null = null;
+    if (live) {
+      // The last chunk always arrives after stop()
+      await takeText(live);
+      finalText = live.text;
+      cleanupFailure = live.cleanupFailure;
+    } else {
+      finalText = await runEnabledActions(rawText, tone, lang, settings, (err) => {
+        cleanupFailure ??= errorMessage(err);
+      });
+    }
+    if (cleanupFailure !== null) {
+      messages.push(`AI cleanup didn't finish, so the text may be unedited: ${cleanupFailure}`);
     }
 
     let result: QuickRecordResult;
     try {
-      const outcome = await deliverText(finalText, settings);
+      const outcome = live
+        ? await deliverRest(live, settings)
+        : await deliverText(finalText, settings);
       result = outcome.result;
       if (outcome.message !== null) messages.unshift(outcome.message);
     } catch (err) {
       result = "failed";
       kind = "error";
-      const action = settings.afterDictation === "copy" ? "copy" : "paste or copy";
-      messages.unshift(`Couldn't ${action} the text: ${errorMessage(err)}`);
+      const action = !live && settings.afterDictation === "copy" ? "copy" : "paste or copy";
+      const what = live && live.pastedLength > 0 ? "the rest of the text" : "the text";
+      messages.unshift(`Couldn't ${action} ${what}: ${errorMessage(err)}`);
     }
 
     if (missingMic !== null) messages.push(missingMic);
@@ -435,6 +617,7 @@ export function useQuickRecord() {
       const played = playCue("stop");
       await Promise.allSettled(chunkPromisesRef.current);
       tryFlushInOrder();
+      await livePasteRef.current?.queue;
       outcome = await finishDictation();
       await played;
     } catch (err) {
@@ -449,6 +632,12 @@ export function useQuickRecord() {
     cancelledRef.current = true;
     stopTimer();
     cleanupSessionListeners();
+    const live = livePasteRef.current;
+    // What was pasted stays. Not awaited: it takes a second.
+    void live?.pasting.then(async () => {
+      if (live.previous === null || live.copied === null) return;
+      await restoreClipboard(live.previous, live.copied);
+    });
     try {
       await restFloat();
       await setupRef.current;
@@ -570,10 +759,8 @@ export function useQuickRecord() {
       setResult(null);
       setNotice(null);
 
-      const config = getSTTConfig(
-        useSettingsStore.getState(),
-        useRecordingStore.getState().language
-      );
+      const settings = useSettingsStore.getState();
+      const config = getSTTConfig(settings, useRecordingStore.getState().language);
       try {
         await checkBackgroundSTTReady(config);
       } catch (err) {
@@ -601,6 +788,24 @@ export function useQuickRecord() {
       cancelledRef.current = false;
       failureRef.current = null;
       missingMicRef.current = null;
+      // Not while keys are held: they would combine with the paste keystroke
+      const isLive =
+        settings.pasteWhileSpeaking && settings.afterDictation === "paste" && hold === undefined;
+      livePasteRef.current = isLive
+        ? {
+            runsActions: settings.actionsPerPiece,
+            takenLength: 0,
+            text: "",
+            pastedLength: 0,
+            queue: Promise.resolve(),
+            pasting: Promise.resolve(),
+            isWaiting: false,
+            cleanupFailure: null,
+            hasFailed: false,
+            copied: null,
+            previous: null,
+          }
+        : null;
       sessionActiveRef.current = true;
       setStatus("recording");
 

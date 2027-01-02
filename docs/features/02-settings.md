@@ -37,6 +37,8 @@ The dialog and navigation are in `src/pages/SettingsPage.tsx`; each section is a
 | Stop after silence | Dropdown: Off / 2 / 3 / 5 / 10 seconds | `silenceStop` |
 | Sounds | Toggle, off by default | `recordingSounds` |
 | After dictating | Dropdown: Paste into the active app / Copy to clipboard only | `afterDictation` |
+| Paste while you speak | Toggle, off by default, only when pasting | `pasteWhileSpeaking` |
+| Run AI actions on each piece | Toggle, off by default, only with Paste while you speak | `actionsPerPiece` |
 | Add after the text | Dropdown: Nothing / A space / A new line, only when pasting | `textEnding` |
 | Keep transcription in clipboard | Toggle, only when pasting | `keepInClipboard` |
 | Auto-save to history | Toggle, for shortcut recordings only | `autoSaveHistory` |
@@ -46,6 +48,8 @@ The dialog and navigation are in `src/pages/SettingsPage.tsx`; each section is a
 **Defaults:** the default language and tone apply when the app launches and as soon as they are changed here. Otherwise the last choice on the Record screen or in Notes stays. If the default tone is turned off or deleted, a warning names the tone used instead.
 
 **Keep transcription in clipboard:** when off, the text the user had copied is put back one second after pasting. The dictated text stays on the clipboard if pasting failed, if there was no text to put back (such as a copied image) or if the user copied something else in the meantime.
+
+**Paste while you speak:** pastes the text at each pause. AI actions don't run unless **Run AI actions on each piece** is on, which cleans up each piece by itself before it is pasted. Neither applies while the shortcut is held. See [Paste while you speak](03-floating-volume-window.md#paste-while-you-speak).
 
 **Dictated text** (After dictating and the rows below it) is about shortcut recordings only. Record and Notes don't use it. See [After dictating](03-floating-volume-window.md#after-dictating).
 
@@ -211,6 +215,8 @@ interface Settings {
   cancelShortcut: string  // empty for none
   silenceStop: 0 | 2 | 3 | 5 | 10  // seconds, 0 is off
   afterDictation: "paste" | "copy"
+  pasteWhileSpeaking: boolean
+  actionsPerPiece: boolean
   textEnding: "none" | "space" | "newline"
   recordingSounds: boolean
   accessibilityExplained: boolean  // internal, never exported

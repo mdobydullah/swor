@@ -40,7 +40,7 @@ See [Floating Volume Window & Quick Record](../features/03-floating-volume-windo
 - Format: WebM with **opus** where the webview supports it, otherwise MP4. A chunk stays far below OpenAI's 25 MB limit
 - Chunks are transcribed in **parallel** and their text is added in order
 - The chosen language goes along as the `language` hint. It is left out for Auto-detect
-- On the Record page and in quick record, actions run once on the joined text. In Notes they run on each chunk
+- On the Record page and in quick record, actions run once on the joined text. With [Paste while you speak](../features/03-floating-volume-window.md#paste-while-you-speak) quick record pastes after each chunk and runs no actions or, if the user chose that, runs them on each piece. In Notes they run on each chunk
 - Cleanup is skipped if the text is **under 5 words**
 
 ---
@@ -131,6 +131,7 @@ Tauri commands exposed to the frontend:
 | `show_float_window` | `commands/window.rs` | Show + position the float window |
 | `hide_float_window` | `commands/window.rs` | Hide the float window |
 | `hide_and_paste` | `commands/paste.rs` | Atomic: hide float + restore focus + simulate Cmd+V (Ctrl+V on Windows and Linux) |
+| `paste_if_frontmost` | `commands/paste.rs` | Paste during a recording, only if the target app is in front |
 
 The other window commands (notices, tray, keeping the webview alive) are listed in [Rust Commands](../features/03-floating-volume-window.md#rust-commands).
 

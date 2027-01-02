@@ -55,6 +55,8 @@ Requests ask for a temperature of 0.3, unless the action has another [creativity
 
 If the text an action gets is **under 5 words**, the action is skipped without a request and the text stays as it is. Each action can have [another limit](#action-options). `countWords` counts: by spaces for Bangla, English and most others, by the words `Intl.Segmenter` finds for scripts that don't put spaces between words, such as Chinese, Japanese and Thai.
 
+While [Paste while you speak](03-floating-volume-window.md#paste-while-you-speak) is in use, quick record runs no actions unless "Run AI actions on each piece" is on. Each action then gets one piece at a time, so the limit applies to the piece: a short one stays as it is.
+
 ---
 
 ## Error Handling

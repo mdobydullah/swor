@@ -602,6 +602,10 @@ const TEXT_ENDINGS: readonly { value: TextEnding; label: string }[] = [
 function TextGroup() {
   const afterDictation = useSettingsStore((s) => s.afterDictation);
   const setAfterDictation = useSettingsStore((s) => s.setAfterDictation);
+  const pasteWhileSpeaking = useSettingsStore((s) => s.pasteWhileSpeaking);
+  const setPasteWhileSpeaking = useSettingsStore((s) => s.setPasteWhileSpeaking);
+  const actionsPerPiece = useSettingsStore((s) => s.actionsPerPiece);
+  const setActionsPerPiece = useSettingsStore((s) => s.setActionsPerPiece);
   const textEnding = useSettingsStore((s) => s.textEnding);
   const setTextEnding = useSettingsStore((s) => s.setTextEnding);
   const keepInClipboard = useSettingsStore((s) => s.keepInClipboard);
@@ -636,6 +640,20 @@ function TextGroup() {
       </SettingsRow>
       {afterDictation === "paste" && (
         <>
+          <SwitchRow
+            label="Paste while you speak"
+            help="Pastes the text each time you pause instead of once at the end. AI actions don't run unless you turn them on for each piece. Hold to talk isn't affected."
+            checked={pasteWhileSpeaking}
+            onChange={setPasteWhileSpeaking}
+          />
+          {pasteWhileSpeaking && (
+            <SwitchRow
+              label="Run AI actions on each piece"
+              help="Each piece is cleaned up by itself before it is pasted, so it arrives a little later. Actions that need the whole text work less well."
+              checked={actionsPerPiece}
+              onChange={setActionsPerPiece}
+            />
+          )}
           <SettingsRow
             label="Add after the text"
             help="Keeps the next dictation from sticking to this one"

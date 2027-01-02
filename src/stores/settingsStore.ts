@@ -87,6 +87,10 @@ export interface Settings {
   cancelShortcut: string;
   silenceStop: SilenceStop;
   afterDictation: AfterDictation;
+  /** Paste at each pause instead of once at the end. */
+  pasteWhileSpeaking: boolean;
+  /** Run AI actions on each piece of `pasteWhileSpeaking`. When off, none run then. */
+  actionsPerPiece: boolean;
   textEnding: TextEnding;
   /** Whether shortcut recordings make a sound when they start and end. */
   recordingSounds: boolean;
@@ -141,6 +145,8 @@ interface SettingsStore extends Settings {
   setCancelShortcut: (shortcut: string) => void;
   setSilenceStop: (seconds: SilenceStop) => void;
   setAfterDictation: (value: AfterDictation) => void;
+  setPasteWhileSpeaking: (enabled: boolean) => void;
+  setActionsPerPiece: (enabled: boolean) => void;
   setTextEnding: (ending: TextEnding) => void;
   setRecordingSounds: (enabled: boolean) => void;
   setAccessibilityExplained: (explained: boolean) => void;
@@ -216,6 +222,8 @@ export const useSettingsStore = create<SettingsStore>()(
       cancelShortcut: "",
       silenceStop: 3,
       afterDictation: "paste",
+      pasteWhileSpeaking: false,
+      actionsPerPiece: false,
       textEnding: "none",
       recordingSounds: false,
       accessibilityExplained: false,
@@ -260,6 +268,8 @@ export const useSettingsStore = create<SettingsStore>()(
       setCancelShortcut: (shortcut) => set({ cancelShortcut: shortcut }),
       setSilenceStop: (seconds) => set({ silenceStop: seconds }),
       setAfterDictation: (value) => set({ afterDictation: value }),
+      setPasteWhileSpeaking: (enabled) => set({ pasteWhileSpeaking: enabled }),
+      setActionsPerPiece: (enabled) => set({ actionsPerPiece: enabled }),
       setTextEnding: (ending) => set({ textEnding: ending }),
       setRecordingSounds: (enabled) => set({ recordingSounds: enabled }),
       setAccessibilityExplained: (explained) => set({ accessibilityExplained: explained }),

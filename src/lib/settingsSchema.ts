@@ -127,6 +127,8 @@ const FIELDS: { [K in keyof ExportedSettings]: Field<K> } = {
   sensitivity: { label: "Sensitivity", schema: z.enum(["auto", "low", "medium", "high"]) },
   recordingSounds: { label: "Sounds", schema: z.boolean() },
   afterDictation: { label: "After dictating", schema: z.enum(["paste", "copy"]) },
+  pasteWhileSpeaking: { label: "Paste while you speak", schema: z.boolean() },
+  actionsPerPiece: { label: "Run AI actions on each piece", schema: z.boolean() },
   textEnding: { label: "Add after the text", schema: z.enum(["none", "space", "newline"]) },
   alwaysShowFloatWidget: { label: "Always show the floating widget", schema: z.boolean() },
   floatWidgetBg: {

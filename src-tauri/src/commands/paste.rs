@@ -2,6 +2,11 @@ use tauri::AppHandle;
 #[cfg(any(target_os = "macos", windows))]
 use std::sync::atomic::Ordering;
 
+#[cfg(target_os = "macos")]
+use super::window::PREV_APP_PID as CHOSEN;
+#[cfg(windows)]
+use super::window::PREV_WINDOW as CHOSEN;
+
 /// Atomically: hide float → restore focus → wait → Cmd+V (Ctrl+V outside macOS).
 /// Everything on the Rust side, no JS round-trips.
 ///
@@ -35,6 +40,47 @@ pub async fn hide_and_paste(app: AppHandle) -> Result<(), String> {
     .map_err(|e| format!("Pasting stopped unexpectedly: {e}"))?
 }
 
+/// Put text on the clipboard and paste it, but only if the app chosen when the recording started is
+/// in front right now. Returns whether it was. If not, the clipboard is left alone.
+///
+/// For pasting during a recording: the float stays, no app is activated and the target is kept.
+///
+/// Fails with a user-facing reason when the text could not be pasted.
+#[tauri::command]
+pub async fn paste_if_frontmost(app: AppHandle, text: String) -> Result<bool, String> {
+    #[cfg(any(target_os = "macos", windows))]
+    {
+        use tauri_plugin_clipboard_manager::ClipboardExt;
+
+        let target = CHOSEN.load(Ordering::Relaxed);
+        #[cfg(debug_assertions)]
+        eprintln!("[paste] while speaking: target={target} chars={}", text.chars().count());
+        if target == 0 {
+            return Ok(false);
+        }
+        tauri::async_runtime::spawn_blocking(move || {
+            if !is_frontmost(target) {
+                #[cfg(debug_assertions)]
+                eprintln!("[paste] while speaking: target isn't in front");
+                return Ok(false);
+            }
+            app.clipboard()
+                .write_text(text)
+                .map_err(|e| format!("Could not write to the clipboard: {e}"))?;
+            send_paste_keystroke()?;
+            Ok(true)
+        })
+        .await
+        .map_err(|e| format!("Pasting stopped unexpectedly: {e}"))?
+    }
+    // The app in front isn't known there
+    #[cfg(not(any(target_os = "macos", windows)))]
+    {
+        let _ = (app, text);
+        Ok(false)
+    }
+}
+
 /// What identifies the paste target: the app's PID on macOS, the window's handle on Windows.
 #[cfg(target_os = "macos")]
 type Target = i32;
@@ -45,9 +91,9 @@ type Target = isize;
 #[cfg(any(target_os = "macos", windows))]
 fn activate_target() -> Result<Target, String> {
     #[cfg(target_os = "macos")]
-    use super::window::{activate_app_pid as activate, PREV_APP_PID as CHOSEN};
+    use super::window::activate_app_pid as activate;
     #[cfg(windows)]
-    use super::window::{activate_window as activate, PREV_WINDOW as CHOSEN};
+    use super::window::activate_window as activate;
 
     let target = CHOSEN.swap(0, Ordering::Relaxed);
     if target == 0 {

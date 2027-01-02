@@ -22,8 +22,10 @@ The floating volume window is a small always-on-top pill that appears during qui
 8. Play the start sound if sounds are on, then start MediaRecorder; audio chunks are transcribed in parallel
 9. User presses the shortcut again or lets go of it in "Hold to talk" (or silence auto-stops, after 3s unless changed). The last chunk is
    included, unless nothing was heard since the previous one
+    With "Paste while you speak" each chunk is also pasted as soon as it is transcribed
 10. Float shows the processing state
-11. All chunks joined -> LLM cleanup
+11. All chunks joined -> LLM cleanup ("Paste while you speak" cleans up only the last
+    piece or nothing. Step 12 then delivers only the text that wasn't pasted yet)
 12. Route the result by target:
     - "Copy to clipboard only" -> clipboard.writeText(), whatever the target
     - Self  -> hideVolumeFloat() + insert text directly into the focused field
@@ -47,6 +49,7 @@ Every way a session can end (success, failure, cancel, silence) goes through
 | Every chunk failed | nothing | error: the first failure |
 | Some chunks failed | what was transcribed | error: part is missing and why |
 | Paste refused or no field focused in Swor | text stays on the clipboard | info: press Cmd/Ctrl+V and why |
+| Last paste refused after "Paste while you speak" pasted a part | the part. The rest is on the clipboard | info: press Cmd/Ctrl+V for the rest and why |
 | Clipboard write failed | nothing | error (and whether History has the text) |
 | AI cleanup action failed | text as it was before that action | info: the reason |
 | "Copy to clipboard only" | text is on the clipboard | info: press Cmd/Ctrl+V |
@@ -68,6 +71,34 @@ Settings → Preferences decides what happens to the text:
   asked for. Nothing is added to the text and the clipboard isn't restored.
 
 History keeps the text without the addition.
+
+### Paste while you speak
+
+Off by default. With it on, quick record pastes the text each time the user pauses (a
+[chunk](00-recording-and-stt.md) ends after 1.5 seconds of silence or after 30 seconds) instead of once
+at the end. It needs "Paste into the active app". The settings are read when a recording starts.
+
+- **AI actions don't run** by default, because they need the whole text. Dictionary replacements still apply.
+- **Run AI actions on each piece** (off by default) runs the selected actions on each piece before it is
+  pasted, so it arrives a little later. An action sees only that piece, so one that needs the whole text
+  works less well and a piece under the action's [word limit](01-ai-text-cleanup.md#skip-condition) stays
+  as it is. No piece is sent twice, also when it can't be pasted right away. If an action fails, the piece
+  is pasted without it and the first reason is shown at the end.
+- **Hold to talk** isn't affected: held keys would combine with the paste keystroke. The text is pasted
+  when the shortcut is let go and actions run as usual.
+- **Another app in front:** Swor never switches apps during a recording. The text waits for the next
+  chunk or the end of the recording, which brings the target back to the front as usual. On Linux the
+  app in front isn't known, so all of the text is pasted at the end.
+- **Waiting text:** while text couldn't be pasted, the float shows a small amber dot at the corner of its
+  mark. It goes away once the text is pasted or the recording ends.
+- **A paste that fails** isn't reported during the recording. Swor stops trying until the end, pastes
+  the rest then and shows the notice if that fails too.
+- **Pieces** are pasted one at a time and in order, at least a second apart, so that a slow app has read
+  one from the clipboard before the next replaces it. "Add after the text" only applies at the end.
+- **Clipboard:** afterwards it has the whole text or, with "Keep transcription in clipboard" off, what
+  the user had copied before. A cancelled recording puts that back too.
+- **Cancelling** keeps what was already pasted.
+- **History** has the whole text as it was transcribed and as it was delivered.
 
 ### Stopping after silence
 
@@ -218,6 +249,10 @@ The float window is a **standalone HTML page** (`volume-float.html`) with **vani
 | **Processing** | Spinner | "Transcribing", final time | None |
 | **Notice** | Red alert / blue clipboard icon | The whole message | Dismiss (a click anywhere works) |
 
+**Waiting text:** in the recording and paused states a small amber dot at the corner of the mark says that
+text of [Paste while you speak](#paste-while-you-speak) couldn't be pasted yet. It takes no room, doesn't
+move and has a tooltip on the pill. The float removes it by itself in any other state.
+
 **Notice:** the window grows to 340 px wide and as tall as the text (which scrolls past
 180 px), away from the nearer top/bottom screen edge and inside the work area. It
 dismisses itself after 6 to 20 s depending on length, then returns to the pill's exact
@@ -255,6 +290,7 @@ The names and payload types live in `services/floatWindowService.ts` (`FloatEven
 | Event | Payload | Purpose |
 |-------|---------|---------|
 | `recording-status` | `{ status: "idle" \| "recording" \| "paused" \| "processing" }` | Switch state (closes an open notice) |
+| `text-waiting` | `{ isWaiting: boolean }` | Show or hide the mark for waiting text. Sent when it changes and after `float-ready` |
 | `volume-level` | `{ level: number, elapsed: number }` | Level history + timer, 10 per second |
 | `float-config` | `{ bg, opacity, textColor, shortcut: string[], holds, alwaysShow, pastes }` | Appearance, shortcut hint, what to do after a notice, name of the stop button |
 | `float-notice` | `{ kind: "error" \| "info", message: string }` | Show a notice |
@@ -269,7 +305,7 @@ The names and payload types live in `services/floatWindowService.ts` (`FloatEven
 
 | Event | Purpose |
 |-------|---------|
-| `float-ready` | Page loaded: asks for the current config and status |
+| `float-ready` | Page loaded: asks for the current config, status and whether text is waiting |
 | `start-recording` | Mic button in the idle state |
 | `pause-recording` / `resume-recording` | |
 | `stop-recording` | Stop and paste or copy |
@@ -318,6 +354,12 @@ The two PIDs and the activity tokens exist on macOS only. On Windows `PREV_WINDO
 
 On Linux steps 2 and 3 are skipped. The self-target case does **not**
 call this: JS inserts text directly into the focused field instead.
+
+`paste_if_frontmost(app, text) -> bool` is for [Paste while you speak](#paste-while-you-speak). If the
+saved target is in front, it puts the text on the clipboard, sends the paste keystroke and returns
+`true`. Otherwise it returns `false` and leaves the clipboard alone. It doesn't hide the float, doesn't
+activate an app and keeps the target for the next paste. Fails with a user-facing reason if the
+keystroke was refused. Always `false` on Linux.
 
 ---
 
@@ -374,6 +416,10 @@ registerShortcut(shortcut, { onPress, onRelease }): Promise<void>
 unregisterShortcut(shortcut)
 // external targets only; rejects if the clipboard write failed
 copyAndPaste(text, keepInClipboard): Promise<{ result: "pasted" } | { result: "copied", reason: string }>
+// during a recording; false if the target isn't in front, rejects if the paste failed
+pasteIfFrontmost(text): Promise<boolean>
+// await it after a paste, before the clipboard changes
+waitForPaste(): Promise<void>
 ```
 
 Shortcut can be customized in Settings -> Preferences. Re-registered whenever the setting changes. `useQuickRecordShortcuts` connects both shortcuts to quick record and keeps the reason for a refusal in `shortcutStore`, which Preferences shows.

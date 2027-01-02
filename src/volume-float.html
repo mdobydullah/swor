@@ -57,6 +57,7 @@
     /* ─── Pill ─── */
 
     .pill {
+      position: relative;
       width: 100%;
       height: 100%;
       display: flex;
@@ -114,6 +115,23 @@
 
     .mark--paused {
       color: var(--amber);
+    }
+
+    /* A badge at the corner of the mark. Out of the flow, so nothing moves when it appears */
+    .waiting {
+      position: absolute;
+      top: calc(50% - 9px);
+      left: 24px;
+      width: 5px;
+      height: 5px;
+      border-radius: 50%;
+    }
+
+    .waiting::before {
+      content: "";
+      flex: 1;
+      border-radius: inherit;
+      background: var(--amber);
     }
 
     .mark--processing svg {
@@ -339,6 +357,11 @@
       width: 24px;
     }
 
+    /* The mark is wider here */
+    :root[data-bare] .waiting {
+      left: 28px;
+    }
+
     :root[data-bare] .hint,
     :root[data-bare] .label {
       flex: 0 1 auto;
@@ -469,6 +492,8 @@
         <rect x="7" y="1.5" width="3" height="9" rx="1" />
       </svg>
     </div>
+    <div class="waiting" data-in="recording paused" id="waiting" role="img"
+      aria-label="Text is waiting. It is pasted when you stop or keep speaking in the app." hidden></div>
     <div class="mark mark--processing" data-in="processing">
       <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2"
         stroke-linecap="round" aria-hidden="true">
