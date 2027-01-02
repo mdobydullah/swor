@@ -1,6 +1,6 @@
 # Build & Publish
 
-**Release plan:** 1.0.0 is the macOS release, for Apple Silicon. 1.1.0 adds Windows. 1.2.0 adds updates from inside the app. Linux is planned for later. Until then it can only be built from source and is untested.
+**Release plan:** 1.0.0 is the macOS release, for Apple Silicon. 1.1.0 adds Windows. 1.2.0 adds updates from inside the app. 1.3.0 adds pasting while you speak. Linux is planned for later. Until then it can only be built from source and is untested.
 
 Releases are made by hand on an Apple Silicon Mac and on a Windows PC. They are published on GitHub Releases. The Mac app is ad-hoc signed and not notarized, because there is no Apple Developer membership behind it. The Windows installers are not signed.
 
@@ -14,18 +14,18 @@ Every platform is built on its own system, so a release with more than one platf
 2. **On the first machine:** `git pull`, build with `npm ci && npm run release` and verify. Then create a draft with its files:
 
    ```bash
-   gh release create v1.2.0 <files> --draft --target main \
-     --title "Swor 1.2.0" --notes-file <notes.md>
+   gh release create v1.3.0 <files> --draft --target main \
+     --title "Swor 1.3.0" --notes-file <notes.md>
    ```
 
    A draft is not public and has no tag yet. Write `<add after building>` in the notes where the SHA-256 of a file from another machine belongs.
 3. **On every other machine:** `git pull`, build with `npm ci && npm run release` and verify. Then add its files to the same draft:
 
    ```bash
-   gh release upload v1.2.0 <files>
+   gh release upload v1.3.0 <files>
    ```
 
-   Put the SHA-256 of these files in the notes. `gh release view v1.2.0 --json body -q .body > notes.md` fetches them, `gh release edit v1.2.0 --notes-file notes.md` saves them.
+   Put the SHA-256 of these files in the notes. `gh release view v1.3.0 --json body -q .body > notes.md` fetches them, `gh release edit v1.3.0 --notes-file notes.md` saves them.
 4. **On every machine**, the first one too, once the draft exists: add this build to the [update files](#updates).
 
    ```bash
@@ -34,10 +34,10 @@ Every platform is built on its own system, so a release with more than one platf
 5. **Publish** from any machine or on the GitHub website, once every file is there and tested:
 
    ```bash
-   gh release edit v1.2.0 --draft=false
+   gh release edit v1.3.0 --draft=false
    ```
 
-   This makes the release public and creates the tag `v1.2.0` on the newest commit of `main`.
+   This makes the release public and creates the tag `v1.3.0` on the newest commit of `main`.
 
 Don't push to `main` between the first build and publishing. Every machine has to build the same commit and the tag goes to whatever `main` points to when the release is published. If a build needs a fix, push it, then build again on the machines that already built.
 
@@ -78,12 +78,12 @@ On Windows, run these and the build in **Git Bash**, not in PowerShell or the Co
 | Platform | The file an update installs | Signature |
 |----------|-----------------------------|-----------|
 | macOS | `macos/Swor.app.tar.gz` | `macos/Swor.app.tar.gz.sig` |
-| Windows | The installers themselves | `nsis/Swor_1.2.0_x64-setup.exe.sig` and `msi/Swor_1.2.0_x64_en-US.msi.sig` |
+| Windows | The installers themselves | `nsis/Swor_1.3.0_x64-setup.exe.sig` and `msi/Swor_1.3.0_x64_en-US.msi.sig` |
 
 `node scripts/update-manifest.mjs --upload` does the rest, on every machine after its build:
 
 1. It fetches `latest.json` from the release, if another machine added one already.
-2. It adds this machine's platform with the content of the `.sig` file and the address the file will have. On macOS it first copies the archive to `Swor_1.2.0_aarch64.app.tar.gz`.
+2. It adds this machine's platform with the content of the `.sig` file and the address the file will have. On macOS it first copies the archive to `Swor_1.3.0_aarch64.app.tar.gz`.
 3. It uploads the update files and the new `latest.json` to the release.
 
 Without `--upload` it only writes `src-tauri/target/release/bundle/latest.json` and lists the files. The `.sig` files are not uploaded: their content is in `latest.json`.
@@ -104,12 +104,12 @@ The version is in five files. Keep them the same:
 
 | File | How |
 |------|-----|
-| `package.json`, `package-lock.json` | `npm version 1.2.0 --no-git-tag-version` |
+| `package.json`, `package-lock.json` | `npm version 1.3.0 --no-git-tag-version` |
 | `src-tauri/tauri.conf.json` | By hand |
 | `src-tauri/Cargo.toml` | By hand |
 | `src-tauri/Cargo.lock` | `cd src-tauri && cargo check` |
 
-Settings → About shows the version from `tauri.conf.json`. Set the date in `CHANGELOG.md` too. Commit as `chore: bump version to 1.2.0`.
+Settings → About shows the version from `tauri.conf.json`. Set the date in `CHANGELOG.md` too. Commit as `chore: bump version to 1.3.0`.
 
 ### 2. Build
 
@@ -121,7 +121,7 @@ npm ci && npm run release
 
 | Output in `src-tauri/target/release/bundle/` | |
 |---|---|
-| `dmg/Swor_1.2.0_aarch64.dmg` | The file to publish |
+| `dmg/Swor_1.3.0_aarch64.dmg` | The file to publish |
 | `macos/Swor.app` | The same app |
 | `macos/Swor.app.tar.gz` and `.sig` | What an [update](#updates) installs |
 
@@ -133,7 +133,7 @@ Creating the DMG drives Finder to lay out its window. It needs a logged-in deskt
 cd src-tauri/target/release/bundle
 codesign --verify --deep --strict --verbose=2 macos/Swor.app
 codesign -dv --entitlements - macos/Swor.app
-shasum -a 256 dmg/Swor_1.2.0_aarch64.dmg
+shasum -a 256 dmg/Swor_1.3.0_aarch64.dmg
 ```
 
 The second command has to show:
@@ -150,11 +150,11 @@ Without the last two, macOS refuses the microphone and pasting without asking.
 ### 4. Publish
 
 ```bash
-git tag v1.2.0
-git push origin v1.2.0
-gh release create v1.2.0 \
-  src-tauri/target/release/bundle/dmg/Swor_1.2.0_aarch64.dmg \
-  --title "Swor 1.2.0" --notes-file <notes.md>
+git tag v1.3.0
+git push origin v1.3.0
+gh release create v1.3.0 \
+  src-tauri/target/release/bundle/dmg/Swor_1.3.0_aarch64.dmg \
+  --title "Swor 1.3.0" --notes-file <notes.md>
 ```
 
 This publishes at once and is for a release with macOS files only. Run `node scripts/update-manifest.mjs --upload` right after it. When other machines add files, use a draft, see [One Release From Several Machines](#one-release-from-several-machines).
@@ -187,8 +187,8 @@ npm ci && npm run release
 
 | Output in `src-tauri/target/release/bundle/` | |
 |---|---|
-| `nsis/Swor_1.2.0_x64-setup.exe` | The installer to publish |
-| `msi/Swor_1.2.0_x64_en-US.msi` | The same app as an MSI |
+| `nsis/Swor_1.3.0_x64-setup.exe` | The installer to publish |
+| `msi/Swor_1.3.0_x64_en-US.msi` | The same app as an MSI |
 | A `.sig` file next to each | Its signature for [updates](#updates) |
 
 Quit a running Swor first: the build can't replace a program that is in use.
@@ -211,7 +211,7 @@ Running it adds this copy to the startup apps, unless **Open at login** is off. 
 
 ### 3. Publish
 
-Add both files to the release, with `gh release upload v1.2.0 <files>` if it exists already, see [One Release From Several Machines](#one-release-from-several-machines). Then run `node scripts/update-manifest.mjs --upload`. Put the **Run anyway** step from the [README](../../README.md#windows) and the SHA-256 in the notes.
+Add both files to the release, with `gh release upload v1.3.0 <files>` if it exists already, see [One Release From Several Machines](#one-release-from-several-machines). Then run `node scripts/update-manifest.mjs --upload`. Put the **Run anyway** step from the [README](../../README.md#windows) and the SHA-256 in the notes.
 
 ### 4. Test the download
 

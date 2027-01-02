@@ -1,6 +1,6 @@
 [package]
 name = "swor"
-version = "1.2.0"
+version = "1.3.0"
 description = "Free, open-source voice dictation for Desktop that types into any app. Runs on-device with TinyASR or with your own API keys."
 authors = ["Md Obydullah"]
 license = "MIT"
